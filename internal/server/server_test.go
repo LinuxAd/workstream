@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/LinuxAd/multi-tasker/internal/config"
 	"github.com/LinuxAd/multi-tasker/internal/engine"
+	"github.com/LinuxAd/multi-tasker/internal/harness"
 	"github.com/LinuxAd/multi-tasker/internal/library"
 	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 	"github.com/LinuxAd/multi-tasker/internal/workflow"
@@ -280,6 +282,48 @@ func TestPiDispatchThroughAPI(t *testing.T) {
 				t.Errorf("argv output = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestPiIsBuiltIn(t *testing.T) {
+	s, _ := newTestServer(t)
+	bin := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(bin))
+	models := map[string]string{"opus": "openrouter/x"}
+	h, err := s.findHarness(config.Config{DefaultHarness: "pi", PiModels: models}, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pi, ok := h.(harness.Pi); !ok || pi.Bin != bin || !maps.Equal(pi.Models, models) {
+		t.Errorf("harness = %#v", h)
+	}
+	var settings struct{ Found map[string]bool }
+	if err := json.Unmarshal(do(s.Handler(), "GET", "/api/settings", "").Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if !settings.Found["pi"] {
+		t.Errorf("found = %v", settings.Found)
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	if _, err := s.findHarness(config.Config{}, "pi"); err == nil || !strings.Contains(err.Error(), "Pi is not installed") {
+		t.Errorf("missing Pi: %v", err)
+	}
+}
+
+func TestCustomPiCommandIsKept(t *testing.T) {
+	s, _ := newTestServer(t)
+	argv := []string{"pi", "-p", "--model", "x"}
+	h, err := s.findHarness(config.Config{Harnesses: map[string]config.Harness{"pi": {Command: argv}}}, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pi, ok := h.(harness.PiCommand); !ok || !slices.Equal(pi.Argv, argv) {
+		t.Errorf("harness = %#v", h)
 	}
 }
 

@@ -10,7 +10,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { harnessNames, modelHelp } from "../lib/harness";
+import { enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -106,7 +106,7 @@ function RunView({ run }: { run: Run }) {
             {run.parent_run_id && <Link to={`/runs/${run.parent_run_id}`}>From parent run</Link>}
             <span>{duration(run.created_at, run.finished_at, now)}</span>
             {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
-            {run.workflow.defaults.harness && <span {...tip("The harness for steps that do not name their own")}>{run.workflow.defaults.harness}</span>}
+            {run.workflow.defaults.harness && <span {...tip("The harness for steps that do not name their own")}>{harnessLabel(run.workflow.defaults.harness)}</span>}
             {run.workspace.branch && <code>{run.workspace.branch}</code>}
           </p>
         </div>
@@ -303,7 +303,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
         <StatusBadge status={attempt.status} />
         <span className="muted">
           {duration(attempt.started_at, attempt.finished_at, now)}
-          {agent && ` · ${attempt.harness ?? "legacy harness"}${attempt.harness ? ` · ${attempt.model || "harness default"}` : ""}`}
+          {agent && ` · ${attempt.harness ? harnessLabel(attempt.harness) : "legacy harness"}${attempt.harness ? ` · ${attempt.model || "harness default"}` : ""}`}
           {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
           {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
         </span>
@@ -361,8 +361,7 @@ function Denials({ list }: { list: string[] }) {
 function Log({ run, def, index, running, started, now, session, harness }: { run: Run; def: StepDef; index: number; running: boolean; started: string; now: number; session: boolean; harness?: string }) {
   const events = useEvents(run.id, def.id, index);
   if (!events) return <div className="scroll" />;
-  // Only Claude Code reports structured events. Other programs write lines.
-  const lines = def.type === "shell" || (harness !== undefined && harness !== "claude") || (!session && events.some((e) => e.kind === "text"));
+  const lines = def.type === "shell" || !structuredActivity(harness, session, events);
   return <>
     {running && <Diagnostics run={run.id} step={def.id} attempt={index} started={started} events={events} now={now} />}
     {lines ? <Terminal events={events} running={running} /> : <AgentActivity events={events} running={running} />}
@@ -457,7 +456,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
               <select aria-label="Continuation harness" value={selectedHarness} onChange={(e) => { setHarness(e.target.value); setModel(""); }}>
                 {harnessNames(config ?? {}, current?.harness).map((name) => (
                   <option key={name} value={name} disabled={settings.data?.found[name] === false && name !== current?.harness}>
-                    {name}{settings.data?.found[name] === false ? " (not installed)" : ""}
+                    {harnessLabel(name)}{settings.data?.found[name] === false ? " (not installed)" : ""}
                   </option>
                 ))}
               </select>
@@ -472,7 +471,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
           {all && <p className="help">This includes steps with explicit workflow settings. Running attempts and the source workflow stay unchanged.</p>}
           {changedHarness && (
             <p className="continuation-warning">
-              Conversation memory is not transferred: the new harness receives the task and recent recorded output as history. Permission enforcement may change{(def.permissions ?? run.workflow.defaults.permissions) === "read" ? "; in particular, this read-only step may be able to write" : ""}. Inspect the new harness's rules before continuing.
+              Conversation memory is not transferred: the new harness receives the task and recent recorded output as history. Permission enforcement may change{(def.permissions ?? run.workflow.defaults.permissions) === "read" && !enforces(config ?? {}, selectedHarness, "read") ? "; in particular, this read-only step may be able to write" : ""}. Inspect the new harness's rules before continuing.
             </p>
           )}
         </div>

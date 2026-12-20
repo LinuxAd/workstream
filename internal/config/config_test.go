@@ -1,0 +1,56 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func open(t *testing.T, yaml string) *Store {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestOldPiSuggestionIsDropped(t *testing.T) {
+	s := open(t, "default_harness: pi\nharnesses:\n  pi: {command: [pi, -p]}\n  other: {command: [other]}\n")
+	c := s.Get()
+	if _, ok := c.Harnesses["pi"]; ok || len(c.Harnesses) != 1 || c.DefaultHarness != "pi" {
+		t.Fatalf("config = %+v", c)
+	}
+	// The next save writes it, and the result still opens.
+	if err := s.Update(func(c *Config) error { c.PiModels = map[string]string{"opus": "a/b"}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(s.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := s.Get(); len(c.Harnesses) != 1 || c.DefaultHarness != "pi" || c.PiModels["opus"] != "a/b" {
+		t.Errorf("saved config = %+v", c)
+	}
+}
+
+func TestCustomPiCommandIsKept(t *testing.T) {
+	c := open(t, "default_harness: pi\nharnesses: {pi: {command: [pi, -p, --model, x]}}\n").Get()
+	if got := c.Harnesses["pi"].Command; !slices.Equal(got, []string{"pi", "-p", "--model", "x"}) {
+		t.Errorf("command = %q", got)
+	}
+}
+
+func TestPiIsBuiltIn(t *testing.T) {
+	if c := open(t, "default_harness: pi\n").Get(); c.DefaultHarness != "pi" {
+		t.Errorf("default = %q", c.DefaultHarness)
+	}
+	if !Builtin("pi") || !Builtin("claude") || Builtin("codex") {
+		t.Error("only claude and pi are built in")
+	}
+}

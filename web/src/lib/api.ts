@@ -212,6 +212,7 @@ export interface Config {
   notifications: boolean;
   claude_hooks: boolean;
   telemetry: boolean;
+  pi_models: Record<string, string> | null;
   harnesses: Record<string, { command: string[] }> | null;
 }
 

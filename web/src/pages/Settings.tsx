@@ -3,11 +3,11 @@ import { useEffect, useState } from "react";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
 import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
 import { plural, tilde } from "../lib/format";
+import { builtInPi, harnessLabel, harnessNames } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 import { AddSource } from "./Workflows";
 
 const presets: Record<string, string[]> = {
-  pi: ["pi", "-p"],
   codex: ["codex", "exec", "--sandbox", "workspace-write", "-"],
   gemini: ["gemini", "--yolo", "-p", "{{prompt}}"],
   opencode: ["opencode", "run", "{{prompt}}"],
@@ -21,25 +21,27 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
   const all = config.harnesses ?? {};
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
+  const [models, setModels] = useState(config.pi_models ?? {});
+  const modelsChanged = ["haiku", "sonnet", "opus"].some((m) => (models[m] ?? "") !== (config.pi_models?.[m] ?? ""));
   const { [name]: _, ...others } = all;
   return (
     <section className="panel">
       <h2>Harnesses</h2>
       <p className="muted">
-        The programs that run agent steps. Claude Code is built in. Any other command can be added: it receives the prompt on standard input, or wherever you write <code>{"{{prompt}}"}</code>, and its standard output becomes the result.
+        The programs that run agent steps. Claude Code and Pi are built in. Any other command can be added: it receives the prompt on standard input, or wherever you write <code>{"{{prompt}}"}</code>, and its standard output becomes the result.
       </p>
       <ul className="rows">
-        {["claude", ...Object.keys(all)].map((h) => (
+        {harnessNames(config).map((h) => (
           <li key={h}>
-            <strong>{h === "claude" ? "Claude Code" : h}</strong>
-            <code>{h === "claude" ? "Built in" : joinArgs(all[h].command)}</code>
+            <strong>{harnessLabel(h)}</strong>
+            <code>{all[h] ? joinArgs(all[h].command) : "Built in"}</code>
             {found[h] ? <StatusBadge status="succeeded">Installed</StatusBadge> : <StatusBadge status="failed">Not found</StatusBadge>}
             {h === config.default_harness ? (
               <span className="muted">Default</span>
             ) : (
               <>
                 <Button tip="Use it for every agent step that does not name a harness. You can still choose another when you start a run" onClick={() => save({ default_harness: h })}>Make default</Button>
-                {h !== "claude" && (
+                {all[h] && (
                   <ConfirmButton
                     kind="quiet"
                     icon={Trash2}
@@ -57,6 +59,23 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
           </li>
         ))}
       </ul>
+      {builtInPi(config, "pi") && (
+        <>
+          <h3>Models for Pi</h3>
+          <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/vendor/model. Blank uses Pi's default.</p>
+          <div className="decision-fields">
+            {["haiku", "sonnet", "opus"].map((m) => (
+              <Labelled key={m} label={m}>
+                <input className="mono" value={models[m] ?? ""} onChange={(e) => setModels({ ...models, [m]: e.target.value })} spellCheck={false} placeholder="Pi's default" />
+              </Labelled>
+            ))}
+          </div>
+          <Button tip={modelsChanged ? undefined : "There is nothing to save"} disabled={!modelsChanged} onClick={() => save({ pi_models: models })}>
+            Save models
+          </Button>
+        </>
+      )}
+      <h3>Add a harness</h3>
       <div className="inline-form">
         <Labelled label="Name" tip="What to call it in workflows and when starting a run">
           <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} placeholder="codex" />

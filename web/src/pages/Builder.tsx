@@ -8,6 +8,7 @@ import { tip } from "../components/Tips";
 import { categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
+import { harnessLabel, harnessNames } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 const YamlEditor = lazy(() => import("../components/YamlEditor"));
@@ -414,10 +415,9 @@ interface FormProps {
 
 function AgentOptions({ value, inherited, settings, set }: { value: Partial<StepDef>; inherited?: Partial<StepDef>; settings: Settings; set: (key: string, v: unknown) => void }) {
   const base = (v: string | undefined, otherwise: string) => `Default (${v || otherwise})`;
-  const harnesses = Object.keys(settings.config.harnesses ?? {});
   return (
     <div className="grid">
-      <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Only Claude Code, and commands that include {{model}}, use it">
+      <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Pi uses the models you set for the first three in Settings. Other commands need {{model}} to use it">
         <input list="model-names" value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} spellCheck={false} onChange={(e) => set("model", e.target.value.trim())} />
         <datalist id="model-names">
           {["haiku", "sonnet", "opus"].map((m) => (
@@ -425,7 +425,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           ))}
         </datalist>
       </Labelled>
-      <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Claude Code only">
+      <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Claude Code and Pi only">
         <select value={value.effort ?? ""} onChange={(e) => set("effort", e.target.value)}>
           <option value="">{base(inherited?.effort, "normal")}</option>
           {["low", "medium", "high", "xhigh", "max"].map((m) => (
@@ -433,7 +433,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           ))}
         </select>
       </Labelled>
-      <Labelled label="Permissions" tip="What the agent may do without asking. Nobody is there to ask, so anything else is blocked. Only Claude Code enforces this">
+      <Labelled label="Permissions" tip="What the agent may do without asking. Nobody is there to ask, so anything else is blocked. Claude Code enforces this. Pi enforces only read, and other commands enforce nothing">
         <select value={value.permissions ?? ""} onChange={(e) => set("permissions", e.target.value)}>
           <option value="">{base(inherited?.permissions, "auto")}</option>
           <option value="read">read: look, do not touch</option>
@@ -442,16 +442,16 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           <option value="full">full: no checks</option>
         </select>
       </Labelled>
-      {harnesses.length > 0 && (
-        <Labelled label="Harness" tip="The program that runs the agent. A harness named on a step is kept even if you choose another when you start a run">
-          <select value={value.harness ?? ""} onChange={(e) => set("harness", e.target.value)}>
-            <option value="">{base(inherited?.harness, settings.config.default_harness)}</option>
-            {["claude", ...harnesses].map((h) => (
-              <option key={h}>{h}</option>
-            ))}
-          </select>
-        </Labelled>
-      )}
+      <Labelled label="Harness" tip="The program that runs the agent. A harness named on a step is kept even if you choose another when you start a run">
+        <select value={value.harness ?? ""} onChange={(e) => set("harness", e.target.value)}>
+          <option value="">{`Default (${harnessLabel(inherited?.harness || settings.config.default_harness)})`}</option>
+          {harnessNames(settings.config).map((h) => (
+            <option key={h} value={h}>
+              {harnessLabel(h)}
+            </option>
+          ))}
+        </select>
+      </Labelled>
       <Labelled label="Time limit (minutes)" tip="The step is stopped, and fails, if it takes longer">
         <input type="number" min={1} value={value.timeout_minutes ?? ""} placeholder={String(inherited?.timeout_minutes ?? 60)} onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
       </Labelled>

@@ -686,9 +686,10 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			if ev.Kind == harness.KindSession {
 				e.mu.Lock()
 				defer e.mu.Unlock()
-				// Saved at once, so a crash can still be resumed.
+				// Saved at once, so a crash can still be resumed, and
+				// published, as the page shows it.
 				s.Attempts[n].SessionID = ev.Text
-				e.save(r)
+				e.changed(r, r.Status)
 				return
 			}
 			emit(ev)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Config } from "./api";
-import { commandUsesModel, harnessNames, modelHelp } from "./harness";
+import type { AgentEvent, Config } from "./api";
+import { commandUsesModel, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -12,8 +12,8 @@ const config: Config = {
   notifications: false,
   claude_hooks: false,
   telemetry: false,
+  pi_models: { opus: "openrouter/x" },
   harnesses: {
-    pi: { command: ["pi", "-p"] },
     other: { command: ["agent", "--model", "{{model}}", "{{prompt}}"] },
   },
 };
@@ -28,6 +28,7 @@ describe("continuation harness choices", () => {
     expect(commandUsesModel(config, "claude")).toBe(true);
     expect(commandUsesModel(config, "other")).toBe(true);
     expect(commandUsesModel(config, "pi")).toBe(true);
+    expect(modelHelp(config, "pi")).toContain("set for them in Settings");
     expect(modelHelp(config, "pi")).toContain("--model");
     expect(modelHelp(config, "pi")).toContain("Pi's own default");
     expect(modelHelp(config, "other")).toContain("{{model}}");
@@ -39,9 +40,42 @@ describe("continuation harness choices", () => {
     expect(modelHelp({ ...config, default_harness: "pi" }, "claude")).toContain("harness default");
   });
 
+  it("keeps a custom Pi command, listed once", () => {
+    const custom = { harnesses: { pi: { command: ["pi", "-p", "--thinking", "high"] } } };
+    expect(harnessNames(custom)).toEqual(["claude", "pi"]);
+    expect(commandUsesModel(custom, "pi")).toBe(true);
+    expect(modelHelp(custom, "pi")).toContain("Passed to Pi with --model");
+    expect(modelHelp(custom, "pi")).not.toContain("Settings");
+  });
+
   it("keeps a custom Pi placeholder configuration", () => {
     const custom = { harnesses: { pi: { command: ["pi", "--model", "{{model}}", "-p"] } } };
     expect(commandUsesModel(custom, "pi")).toBe(true);
     expect(modelHelp(custom, "pi")).toContain("{{model}}");
   });
+});
+
+it("labels the built-in harnesses", () => {
+  expect(["claude", "pi", "codex"].map(harnessLabel)).toEqual(["Claude Code", "Pi", "codex"]);
+});
+
+it("knows which permissions each harness enforces", () => {
+  const custom = { harnesses: { pi: { command: ["pi", "-p", "-x"] } } };
+  expect(["read", "edit"].map((p) => enforces(config, "claude", p))).toEqual([true, true]);
+  expect(["read", "edit"].map((p) => enforces(config, "pi", p))).toEqual([true, false]);
+  expect(["read", "edit"].map((p) => enforces(custom, "pi", p))).toEqual([false, false]);
+  expect(["read", "edit"].map((p) => enforces(config, "other", p))).toEqual([false, false]);
+});
+
+it("shows structured activity only where the harness recorded it", () => {
+  const event = (kind: AgentEvent["kind"]): AgentEvent => ({ seq: 1, at: "", kind, text: "x" });
+  const text = [event("text")];
+  expect(structuredActivity("claude", false, text)).toBe(true);
+  expect(structuredActivity("pi", true, text)).toBe(true);
+  expect(structuredActivity("pi", false, [event("tool")])).toBe(true);
+  expect(structuredActivity("pi", false, text)).toBe(false); // an old plain-text attempt
+  expect(structuredActivity("codex", false, text)).toBe(false);
+  // Attempts from before the harness was recorded.
+  expect(structuredActivity(undefined, true, text)).toBe(true);
+  expect(structuredActivity(undefined, false, text)).toBe(false);
 });

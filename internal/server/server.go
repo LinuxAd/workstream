@@ -744,6 +744,13 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 		return harness.Claude{Bin: bin, Hooks: c.ClaudeHooks}, nil
 	}
 	h, ok := c.Harnesses[name]
+	if !ok && name == "pi" {
+		bin, err := findPi()
+		if err != nil {
+			return nil, err
+		}
+		return harness.Pi{Bin: bin, Models: c.PiModels}, nil
+	}
 	if !ok {
 		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)
 	}
@@ -755,6 +762,10 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 
 func findClaude() (string, error) {
 	return find("claude", "Claude Code is not installed, or is not on the PATH")
+}
+
+func findPi() (string, error) {
+	return find("pi", "Pi is not installed, or is not on the PATH")
 }
 
 // find looks for a program on the PATH, then where installers usually put it.
@@ -775,6 +786,8 @@ func (s *Server) settings(*http.Request) (any, error) {
 	found := map[string]bool{}
 	_, err := findClaude()
 	found["claude"] = err == nil
+	_, err = findPi()
+	found["pi"] = err == nil
 	for name, h := range c.Harnesses {
 		_, err := exec.LookPath(h.Command[0])
 		found[name] = err == nil

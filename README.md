@@ -75,16 +75,29 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`, except for the harness named `pi`, described below.
+Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls and costs, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
 
 When an agent stops, **Continue** lets you choose another harness or model. Choices persist for that step, or optionally for future agent attempts throughout the run, overriding explicit workflow settings without editing the workflow or changing attempts already running. Cross-harness continuation sends the task and recent output (or bounded activity if there is no output) as history, not conversation memory. Sessions are resumed or forked only when owned by the selected harness and still current. Permission rules can differ between harnesses: in particular, another harness may not enforce a step's `read` restriction.
 
 ### Pi
 
-Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] }`. Log in to a provider and pick a default model in Pi first. Changing provider later, to OpenRouter for example, is done in Pi and needs no change here.
+[Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls and cost, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
 
-- A non-empty model at Start, in the workflow, or in Continue is passed as `--model <model>`. Use Pi's provider-specific model identifiers; an invalid identifier fails the step through Pi's normal error path. Pi uses its own default only when no workflow, step or Settings model applies. Claude shorthand models can resolve to an unintended Pi provider. A custom Pi command with `{{model}}` keeps that placeholder instead, with no extra flag.
-- `effort` and `budget_usd` are ignored. `permissions` is ignored too: Pi never asks before acting, so **even a `read` step can change files and run commands**.
+Workflows usually ask for `haiku`, `sonnet` or `opus`. Say in Settings which Pi model to use for each, or in `config.yaml`:
+
+```yaml
+pi_models:
+  haiku: openrouter/vendor/small
+  opus: openrouter/vendor/large
+```
+
+- One of those names without a Pi model uses Pi's own default, and the step says so. Any other model, from Start, the workflow, Settings or Continue, is passed to Pi as given, and Pi fails the step if it does not know it.
+- `effort` sets Pi's thinking level.
+- `read` is enforced: the agent can only read and search files. It has no shell, so it cannot run `git diff`, and no MCP tools.
+- `edit` and `auto` are **not** enforced. Pi never asks before acting, so those steps can change files and run any command.
+- `budget_usd` is ignored.
+
+A harness of your own called `pi` in `config.yaml` replaces the built-in one and works as any other command, except that the model is added as `--model <model>` if the command has no `{{model}}`. The old suggestion, `pi: { command: [pi, -p] }`, is dropped in favour of the built-in.
 
 ## Terminal
 
@@ -95,7 +108,7 @@ With Herdr selected, new runs open their own spaces automatically, with one read
 ## Safety
 
 - The server listens on 127.0.0.1 only, and rejects requests from other sites.
-- Claude Code steps use its `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step.
+- Claude Code steps use its `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step. Pi blocks nothing except in `read` steps.
 - Runs on an existing repo use a separate worktree and branch by default.
 - Workflows can run shell commands. Read any that you did not write before running them.
 

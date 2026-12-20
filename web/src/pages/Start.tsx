@@ -5,10 +5,8 @@ import { Flow } from "../components/Flow";
 import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
 import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
 import { slug, tilde } from "../lib/format";
-import { modelHelp } from "../lib/harness";
+import { enforces, harnessLabel, harnessNames, modelHelp } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
-
-const harnessName = (h: string) => (h === "claude" ? "Claude Code" : h);
 
 interface Repo {
   name: string;
@@ -59,7 +57,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const full = w.steps.filter((s) => (s.permissions ?? w.defaults.permissions) === "full" && s.type === "agent");
 
   const usual = w.defaults.harness || settings.config.default_harness;
-  const harnesses = ["claude", ...Object.keys(settings.config.harnesses ?? {})];
+  const harnesses = harnessNames(settings.config);
   const [harness, setHarness] = useState(() => {
     const before = previous?.workflow.defaults.harness ?? "";
     return before !== w.defaults.harness && harnesses.includes(before) ? before : "";
@@ -72,11 +70,14 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   });
   const agents = w.steps.filter((s) => s.type === "agent");
   const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
-  const limited = agents.filter((s) => !s.harness && ["read", "edit"].includes(s.permissions ?? w.defaults.permissions ?? ""));
+  const unlimited = agents.filter((s) => {
+    const limit = s.permissions ?? w.defaults.permissions ?? "";
+    return !s.harness && ["read", "edit"].includes(limit) && !enforces(settings.config, harness || usual, limit);
+  });
 
   const cautions = [
-    (harness || usual) !== "claude" && limited.length > 0 && `Only Claude Code enforces permissions. Elsewhere these steps can do anything, though the workflow limits them: ${limited.map((s) => s.name).join(", ")}.`,
-    fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessName(s.harness!)})`).join(", ")}.`,
+    unlimited.length > 0 && `${harnessLabel(harness || usual)} does not enforce the permissions of these steps. They can do anything, though the workflow limits them: ${unlimited.map((s) => s.name).join(", ")}.`,
+    fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessLabel(s.harness!)})`).join(", ")}.`,
   ].filter(Boolean);
 
   const start = () =>
@@ -156,12 +157,12 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
                   setModel("");
                 }}
               >
-                <option value="">Default ({harnessName(usual)})</option>
+                <option value="">Default ({harnessLabel(usual)})</option>
                 {harnesses
                   .filter((h) => h !== usual)
                   .map((h) => (
                     <option key={h} value={h} disabled={!settings.found[h]}>
-                      {harnessName(h)}
+                      {harnessLabel(h)}
                       {settings.found[h] ? "" : " (not installed)"}
                     </option>
                   ))}

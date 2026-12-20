@@ -710,3 +710,44 @@ steps:
 	}
 	t.Fatal("child run was not cancelled when parent was cancelled")
 }
+
+// The page decides how to show an attempt by whether it has a session, so it
+// must hear about the session while the step is still running.
+func TestSessionIsPublishedAtOnce(t *testing.T) {
+	release := make(chan struct{})
+	f := newFixture(t, func(context.Context, int, harness.Request) (string, error) { <-release; return "ok", nil })
+	updates := make(chan Update, 100)
+	e, err := New(Options{Dir: f.dir, Telemetry: f.metrics, Harness: func(string) (harness.Harness, error) { return f.h, nil },
+		MaxParallel: func() int { return 1 }, OnUpdate: func(u Update) { updates <- u }, Notify: func(Summary, string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	defer close(release)
+	w, issues := workflow.Parse([]byte("name: T\nsteps: [{id: a, type: agent, prompt: go}]"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	if err := e.Start("r", "T", "src/t", w, nil, workspace.Workspace{Type: "scratch", Path: f.ws}); err != nil {
+		t.Fatal(err)
+	}
+	// The run is announced before the harness starts, so look at what had been
+	// published by the time the first event arrives, which follows the session.
+	runs := 0
+	for end := time.After(5 * time.Second); ; {
+		select {
+		case u := <-updates:
+			if u.Run != nil {
+				runs++
+			}
+			if u.Event != nil {
+				if runs < 2 {
+					t.Errorf("%d run updates before the first event; the session was not announced", runs)
+				}
+				return
+			}
+		case <-end:
+			t.Fatal("no event arrived")
+		}
+	}
+}

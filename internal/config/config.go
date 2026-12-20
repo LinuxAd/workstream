@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,6 +25,7 @@ type Config struct {
 	ClaudeHooks    bool               `yaml:"claude_hooks" json:"claude_hooks"`
 	Telemetry      bool               `yaml:"telemetry" json:"telemetry"`
 	Sources        []Source           `yaml:"sources" json:"sources"`
+	PiModels       map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
 	Harnesses      map[string]Harness `yaml:"harnesses" json:"harnesses"`
 }
 
@@ -42,6 +44,10 @@ type Source struct {
 type Harness struct {
 	Command []string `yaml:"command" json:"command"`
 }
+
+// Builtin reports whether a harness needs no command in the settings. A custom
+// command may still be called "pi", and then replaces the built-in one.
+func Builtin(name string) bool { return name == "claude" || name == "pi" }
 
 // Store holds the current settings and keeps them on disk.
 type Store struct {
@@ -65,6 +71,10 @@ func Open(home string) (*Store, error) {
 	}
 	if err := yaml.Unmarshal(b, &s.c); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.path(), err)
+	}
+	// Settings used to suggest this command for Pi. It is now built in.
+	if slices.Equal(s.c.Harnesses["pi"].Command, []string{"pi", "-p"}) {
+		delete(s.c.Harnesses, "pi")
 	}
 	if err := s.c.check(); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.path(), err)
@@ -129,7 +139,7 @@ func (c Config) check() error {
 			return fmt.Errorf("The harness %q needs a command", name)
 		}
 	}
-	if _, ok := c.Harnesses[c.DefaultHarness]; !ok && c.DefaultHarness != "claude" {
+	if _, ok := c.Harnesses[c.DefaultHarness]; !ok && !Builtin(c.DefaultHarness) {
 		return fmt.Errorf("There is no harness called %q", c.DefaultHarness)
 	}
 	return nil

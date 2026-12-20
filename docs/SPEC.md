@@ -133,6 +133,8 @@ steps:
 | `auto` (default) | Claude Code's auto mode: routine work proceeds, risky actions are blocked |
 | `full` | No checks. The UI marks these steps |
 
+Pi enforces only `read`, and other commands enforce nothing. The start page names the `read` and `edit` steps that the chosen harness will not hold to their limits.
+
 Nothing can answer a permission prompt in an unattended step, so anything that would prompt is denied and the denial is shown on the step.
 
 ## 5. Run behaviour
@@ -169,7 +171,7 @@ browser (React) ── HTTP + server-sent events ── Go server ──┬─ l
                                                             ├─ workflow  parse, validate, template
                                                             ├─ engine    schedule, loop, hand off
                                                             ├─ workspace create, diff, files
-                                                            └─ harness   claude │ any command
+                                                            └─ harness   claude │ pi │ any command
 ```
 
 Data lives in `~/.workstream` (override with `WORKSTREAM_HOME`):
@@ -192,7 +194,7 @@ Starts are grouped by root/child, workspace kind, step counts (0, 1, 2–3, 4+) 
 
 Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md`, skills and permission rules still load. There is a setting to turn hooks on.
 
-Anything else is a command in `config.yaml`:
+[Pi](#pi) is built in too. Anything else is a command in `config.yaml`:
 
 ```yaml
 harnesses:
@@ -200,20 +202,22 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available; a command without that placeholder ignores the selected model, apart from the Pi adapter below. Standard output becomes the step's output.
+The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available; a command without that placeholder ignores the selected model. Standard output becomes the step's output.
 
 **Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. Model selection has the same precedence, with the Settings model applying to the default harness. A step that names its harness or model presumably needs it, so the choices at the start do not override either **(call)**. Blank choices preserve existing defaults, except that switching harness with a blank model clears the workflow model so the new harness uses its own or Settings default. Non-empty choices are trimmed and saved in the run's own copy of the workflow, leaving the source YAML unchanged. A foreach child inherits a missing harness default; it inherits a missing model default only when its effective harness matches the parent's. A continuation override is the deliberate exception: it takes precedence over explicit step settings, either just for that step or for future attempts throughout the run when requested.
 
 #### Pi
 
-Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the final answer comes back on stdout, and a model error exits non-zero, which fails the step. It is a suggestion in Settings, with a small adapter for model selection.
+Pi is built in: `pi --mode json`, with the prompt on stdin and Workstream's instructions added to Pi's own system prompt. Steps show messages, tool calls and cost. In JSON mode a model error still exits 0, so the last message's `stopReason` decides whether the step failed; an earlier error may have been followed by a retry.
 
-- **No effective model uses Pi's own default (call).** A blank Start field may still resolve to a workflow or Settings model. Explicit workflow step models also apply; Pi may resolve Claude shorthands like `opus`, `sonnet` and `haiku` to a provider without a login, causing failure.
-- **An effective model becomes `--model <model>`.** This makes the suggested `pi -p` command work without migration. If a custom Pi command already has `{{model}}`, substitution happens there instead and no flag is added. Model identifiers are provider-specific and remain free text; Pi reports invalid ones through the usual step failure.
-- **Not supported:** `effort`, `budget_usd`, tool activity, cost, and resuming a session. Follow-ups resend the earlier work, as for any command.
-- **`permissions` is not enforced.** Pi has no permission modes, so a `read` step can still write. Keep review steps on Claude Code where that matters.
+- **Sessions.** The session id is recorded once Pi has answered, since it may not have saved the session before then. `--session` continues it and `--fork` copies it, so Continue, Revise, answers and `session:` work as they do for Claude Code. A step stopped before Pi answered, or run by the older plain-text Pi command, has no session and gets the full handover.
+- **Models.** Workflows are written with `haiku`, `sonnet` and `opus`, which Pi could resolve to a provider nobody chose. `pi_models` in `config.yaml` gives the Pi model for each. Without one the step uses Pi's own default and records a notice **(call)**. Any other effective model becomes `--model <model>` as given; identifiers are provider-specific free text, and Pi reports an invalid one through the usual step failure. With no effective model, Pi uses its own default.
+- **`effort`** becomes `--thinking`.
+- **`read` is enforced** with `--tools read,grep,find,ls --no-mcp`. Such a step has no shell, so it cannot run `git diff`, and no MCP tools.
+- **`edit` and `auto` are not enforced.** Pi has no permission modes: outside `read`, it can change files and run any command.
+- **`budget_usd` is not supported.**
 
-A built-in Pi harness is the next step if those limits get in the way. `pi --mode json` reports tool calls, cost and a session id; `--session` and `--fork` resume and copy; `--tools read,grep,find,ls` gives a true read-only step. In JSON mode a model error still exits 0, so the last message's `stopReason` must be checked.
+A command named `pi` in `harnesses` replaces the built-in harness, so a setup someone made for themselves does not change silently **(call)**. It runs like any other command, except that an effective model is added as `--model <model>` if the command has no `{{model}}`. The one exception is exactly `[pi, -p]`, which Settings used to suggest: it is dropped when the settings are loaded, and the next save removes it from the file.
 
 ### Terminals
 
