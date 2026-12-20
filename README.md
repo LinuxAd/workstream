@@ -141,6 +141,12 @@ The confirmation guards these tools only. An agent with a shell can run `workstr
 
 It uses `http://127.0.0.1:4400`, or `WORKSTREAM_URL`.
 
+## Yolo mode
+
+Turn on **Yolo mode** when starting a run, or enable it on a running or waiting run. An independent agent reviews handoffs, fills their fields, requests changes when needed and answers agent questions instead of asking you. The choice also applies to active and future child runs. Decisions and their reasoning are recorded in the run. It cannot be switched off for that run.
+
+Yolo mode can make consequential decisions without you and adds agent cost. It does not change harness permissions, invent credentials or guarantee success: invalid decisions, unavailable information, agent errors and repeated decision loops fail the run. Review workflows and their shell commands before using it.
+
 ## Safety
 
 - The server listens on 127.0.0.1 only, and rejects requests from other sites.

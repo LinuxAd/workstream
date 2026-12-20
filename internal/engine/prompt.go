@@ -89,7 +89,11 @@ func (r *Run) handover(def *workflow.Step) string {
 		if body = strings.TrimSpace(body); body != "" {
 			from := d.Name
 			if d.Type == workflow.TypeHandoff {
-				from += " (decided by a person)"
+				if s.DecidedBy == "agent" {
+					from += " (decided by an agent)"
+				} else {
+					from += " (decided by a person)"
+				}
 			}
 			fmt.Fprintf(&b, "<handover from=%q>\n%s\n</handover>\n", from, tail(body, 12000))
 		}
@@ -120,7 +124,7 @@ func handoverPrompt(start string, next FollowUp, output, activity string) string
 func (f FollowUp) prompt() string {
 	switch f.Reason {
 	case ReasonFeedback:
-		return "A person has reviewed the work and wants changes:\n\n" + f.Message +
+		return "The reviewer has reviewed the work and wants changes:\n\n" + f.Message +
 			"\n\nFiles may have changed since you last read them, including edits by the reviewer, so read them again first. Make the changes, then finish with a complete summary as before."
 	case ReasonAnswer:
 		return "Here is the answer to your question:\n\n" + f.Message + "\n\nCarry on and finish the step."

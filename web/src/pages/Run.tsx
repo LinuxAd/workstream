@@ -102,7 +102,8 @@ function RunView({ run }: { run: Run }) {
           <h1 title={run.title}>{run.title}</h1>
           <p>
             <StatusBadge status={run.status} />
-            <Link to={`/workflows/${run.workflow_id}`}>{run.workflow.name}</Link>
+            {run.yolo && <span {...tip("An agent makes handoff decisions and answers questions without a person")}>Yolo mode</span>}
+            <Link to={`/workflows/${run.workflow_id}`}> {run.workflow.name}</Link>
             {run.parent_run_id && <Link to={`/runs/${run.parent_run_id}`}>From parent run</Link>}
             <span>{duration(run.created_at, run.finished_at, now)}</span>
             {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
@@ -115,9 +116,12 @@ function RunView({ run }: { run: Run }) {
           <Button kind="quiet" icon={SquareTerminal} tip="Open a terminal in this run's folder, to look around or run commands yourself. Choose which terminal in Settings" aria-label="Open in terminal" onClick={() => open("terminal")} />
           <Button kind="quiet" icon={Code2} tip="Open this run's folder in your editor. Choose which editor in Settings" aria-label="Open in editor" onClick={() => open("editor")} />
           {live ? (
-            <ConfirmButton icon={X} tip="Stop the steps that are running. Files stay as they are" confirm="Stop this run?" onClick={() => attempt(() => post(`/runs/${run.id}/cancel`))}>
-              Cancel
-            </ConfirmButton>
+            <>
+              {!run.yolo && <ConfirmButton icon={Hand} tip="An agent will make decisions and answer questions, including in child runs; this may have consequential effects and extra cost" confirm="Let an agent decide without you?" onClick={() => attempt(() => post(`/runs/${run.id}/yolo`))}>Enable yolo</ConfirmButton>}
+              <ConfirmButton icon={X} tip="Stop the steps that are running. Files stay as they are" confirm="Stop this run?" onClick={() => attempt(() => post(`/runs/${run.id}/cancel`))}>
+                Cancel
+              </ConfirmButton>
+            </>
           ) : (
             <>
               <ConfirmButton
@@ -581,6 +585,8 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
   return (
     <div className="work">
       <div className="scroll pad handoff">
+        {state.status === "running" && <p className="muted">An agent is reviewing this handoff…</p>}
+        {state.error && <Failure>{state.error}</Failure>}
         {def.message && (
           <div className={`ask ${waiting ? "turn" : ""}`}>
             <Markdown>{fill(def.message, run)}</Markdown>
@@ -588,11 +594,11 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
         )}
         {past.length > 0 && (
           <details className="past" open={!waiting}>
-            <summary>{waiting ? `${plural(past.length, "round")} of feedback so far` : "What you said"}</summary>
+            <summary>{waiting ? `${plural(past.length, "round")} of feedback so far` : "Decision history"}</summary>
             {past.map((a, i) => (
               <blockquote key={i}>
                 {a.message}
-                <span className="muted">{a.reason === "revised" ? "Changes requested" : "Approved"}</span>
+                <span className="muted">{a.reason === "yolo" ? "Agent decision" : a.reason === "revised" ? "Changes requested" : "Approved"}</span>
               </blockquote>
             ))}
           </details>
@@ -639,7 +645,7 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
       ) : (
         <div className="decision">
           <footer>
-            <StatusBadge status="succeeded">Approved</StatusBadge>
+            <StatusBadge status="succeeded">{state.decided_by === "agent" ? "Approved by agent" : "Approved"}</StatusBadge>
             {def.fields?.map((f) => state.fields?.[f.id] && (
               <span key={f.id} className="muted">
                 {f.label} <strong>{f.type === "boolean" ? (state.fields[f.id] === "true" ? "Yes" : "No") : state.fields[f.id]}</strong>
