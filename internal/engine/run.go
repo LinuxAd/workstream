@@ -34,6 +34,9 @@ type Run struct {
 	Steps       map[string]*Step    `json:"steps"`
 	ParentRunID string              `json:"parent_run_id,omitempty"`
 	ParentStep  string              `json:"parent_step,omitempty"`
+	// AgentOverride applies to future agent attempts in this run. It never
+	// changes the source workflow or an attempt that has already started.
+	AgentOverride *AgentChoice `json:"agent_override,omitempty"`
 }
 
 // ChildRun tracks one triggered workflow run from a foreach step.
@@ -62,12 +65,21 @@ type Step struct {
 	Attempts []Attempt `json:"attempts"`
 	// Next is the follow-up to open the next attempt with, if any.
 	Next *FollowUp `json:"next,omitempty"`
+	// AgentOverride takes precedence over the run-wide choice for this step.
+	AgentOverride *AgentChoice `json:"agent_override,omitempty"`
 }
 
 // FollowUp continues earlier work rather than starting a step afresh.
 type FollowUp struct {
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+}
+
+// AgentChoice is a persisted harness and model selection. An empty Model asks
+// the selected harness (or the Settings default for that harness) to choose.
+type AgentChoice struct {
+	Harness string `json:"harness"`
+	Model   string `json:"model,omitempty"`
 }
 
 const (
@@ -80,6 +92,8 @@ const (
 
 type Attempt struct {
 	Reason     string     `json:"reason"`
+	Harness    string     `json:"harness,omitempty"`
+	Model      string     `json:"model,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	Prompt     string     `json:"prompt,omitempty"`
 	Status     Status     `json:"status"`
@@ -105,6 +119,30 @@ func (s *Step) session() string {
 	for i := len(s.Attempts) - 1; i >= 0; i-- {
 		if id := s.Attempts[i].SessionID; id != "" {
 			return id
+		}
+	}
+	return ""
+}
+
+// sessionFor returns a session only if it belongs to the selected harness and
+// no intervening attempt belongs to another one. Unknown legacy ownership stops
+// the search rather than risking a resume of the wrong conversation.
+func (r *Run) sessionFor(def *workflow.Step, s *Step, harness string) string {
+	legacy := def.Harness
+	if legacy == "" {
+		legacy = r.Workflow.Defaults.Harness
+	}
+	for i := len(s.Attempts) - 1; i >= 0; i-- {
+		a := &s.Attempts[i]
+		owner := a.Harness
+		if owner == "" {
+			owner = legacy
+		}
+		if owner == "" || owner != harness {
+			return ""
+		}
+		if a.SessionID != "" {
+			return a.SessionID
 		}
 	}
 	return ""

@@ -254,6 +254,8 @@ dialog footer .muted { margin-right: auto; }
 .decision footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .decision footer .muted { font-size: 13.5px; }
 .decision-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: end; }
+.continuation-options { display: flex; flex-direction: column; gap: 10px; border-radius: var(--radius); background: var(--bg); padding: 12px 14px; }
+.continuation-warning { color: var(--bad); font-size: 13px; line-height: 1.5; }
 .handoff.scroll { display: flex; flex-direction: column; gap: 14px; }
 .handoff.scroll > * { flex: none; }
 .ask { border-radius: var(--radius); background: var(--bg); padding: 12px 16px; }

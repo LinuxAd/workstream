@@ -72,13 +72,15 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The choice at the start applies to every agent step that does not name its own harness. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue.
+Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The choice at the start applies to every agent step that does not name its own harness. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
+
+When an agent stops, **Continue** lets you choose another harness or model. Choices persist for that step, or optionally for future agent attempts throughout the run, overriding explicit workflow settings without editing the workflow or changing attempts already running. Cross-harness continuation sends the task and recent output (or bounded activity if there is no output) as history, not conversation memory. Sessions are resumed or forked only when owned by the selected harness and still current. Permission rules can differ between harnesses: in particular, another harness may not enforce a step's `read` restriction.
 
 ### Pi
 
 Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] }`. Log in to a provider and pick a default model in Pi first. Changing provider later, to OpenRouter for example, is done in Pi and needs no change here.
 
-- Pi always uses its own default model. `model`, `effort` and `budget_usd` on a step are ignored.
+- The suggested `pi -p` command has no `{{model}}` placeholder, so Pi always uses its own default model. `model`, `effort` and `budget_usd` on a step, and the model in Continue, are ignored.
 - `permissions` is ignored too. Pi never asks before acting, so **even a `read` step can change files and run commands**.
 
 ## Terminal

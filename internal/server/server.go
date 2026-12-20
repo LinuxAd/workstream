@@ -430,9 +430,12 @@ func defaultTitle(w *workflow.Workflow, inputs map[string]string) string {
 
 func (s *Server) stepAction(r *http.Request) (any, error) {
 	in, err := body[struct {
-		Text   string            `json:"text"`
-		Fields map[string]string `json:"fields"`
-		Keep   bool              `json:"keep"`
+		Text    string            `json:"text"`
+		Fields  map[string]string `json:"fields"`
+		Keep    bool              `json:"keep"`
+		Harness *string           `json:"harness"`
+		Model   *string           `json:"model"`
+		All     bool              `json:"all"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -446,6 +449,12 @@ func (s *Server) stepAction(r *http.Request) (any, error) {
 	case "answer":
 		return nil, s.Engine.Answer(run, step, in.Text)
 	case "rerun":
+		if in.Harness != nil || in.Model != nil || in.All {
+			if !in.Keep {
+				return nil, errors.New("Harness and model choices require continuing the agent")
+			}
+			return nil, s.Engine.Continue(run, step, in.Text, engine.ContinueOptions{Harness: in.Harness, Model: in.Model, All: in.All})
+		}
 		return nil, s.Engine.Rerun(run, step, in.Keep, in.Text)
 	case "accept":
 		return nil, s.Engine.Accept(run, step)
@@ -635,6 +644,22 @@ func (h withModel) Run(ctx context.Context, req harness.Request, emit func(harne
 		req.Model = h.model
 	}
 	return h.Harness.Run(ctx, req, emit)
+}
+
+// ResolveAgent reports the effective harness and Settings model without
+// starting the harness. Other harnesses do not inherit the default's model.
+func (s *Server) ResolveAgent(name, model string) (string, string) {
+	c := s.Config.Get()
+	if name == "" {
+		name = c.DefaultHarness
+	}
+	if name == "" {
+		name = "claude"
+	}
+	if model == "" && name == c.DefaultHarness {
+		model = c.DefaultModel
+	}
+	return name, model
 }
 
 // Harness finds a harness by name. An empty name means the default. The

@@ -44,10 +44,13 @@ type Update struct {
 }
 
 type Options struct {
-	Dir         string // holds one directory per run
-	Harness     func(name string) (harness.Harness, error)
-	MaxParallel func() int
-	OnUpdate    func(Update)
+	Dir     string // holds one directory per run
+	Harness func(name string) (harness.Harness, error)
+	// ResolveAgent fills in the Settings defaults and reports the effective
+	// names for attempt history. It must not start or validate the harness.
+	ResolveAgent func(harness, model string) (string, string)
+	MaxParallel  func() int
+	OnUpdate     func(Update)
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -568,8 +571,34 @@ func (e *Engine) waitChild(ctx context.Context, childID string, onStatus func(St
 	}
 }
 
-func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a *Attempt) (func(context.Context, func(harness.Event)) (harness.Result, error), error) {
+func (e *Engine) resolveAgent(name, model string) (string, string) {
+	if e.opt.ResolveAgent != nil {
+		return e.opt.ResolveAgent(name, model)
+	}
+	if name == "" {
+		name = "claude"
+	}
+	return name, model
+}
+
+func (e *Engine) agentSettings(r *Run, def *workflow.Step, s *Step) workflow.AgentSettings {
 	settings := r.Workflow.Settings(def)
+	choice := r.AgentOverride
+	if s.AgentOverride != nil {
+		choice = s.AgentOverride
+	}
+	if choice != nil {
+		// Both fields are deliberately replaced: on a harness switch an empty
+		// model means that harness's default, not the previous harness's model.
+		settings.Harness, settings.Model = choice.Harness, choice.Model
+	}
+	settings.Harness, settings.Model = e.resolveAgent(settings.Harness, settings.Model)
+	return settings
+}
+
+func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a *Attempt) (func(context.Context, func(harness.Event)) (harness.Result, error), error) {
+	settings := e.agentSettings(r, def, s)
+	a.Harness, a.Model = settings.Harness, settings.Model
 	h, err := e.opt.Harness(settings.Harness)
 	if err != nil {
 		return nil, err
@@ -583,25 +612,28 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	case next == nil:
 		req.Prompt = start
 		if def.Session != "" {
-			from := r.Steps[def.Session]
-			if h.Resumes() && from.session() != "" {
-				req.SessionID, req.Fork = from.session(), true
+			fromDef, from := r.Workflow.Step(def.Session), r.Steps[def.Session]
+			if session := r.sessionFor(fromDef, from, settings.Harness); h.Resumes() && session != "" {
+				req.SessionID, req.Fork = session, true
 			} else {
 				req.Prompt = "Earlier in this task you reported:\n\n" + from.Output + "\n\n" + start
 			}
 		}
-	case h.Resumes() && s.session() != "":
-		req.SessionID, req.Prompt = s.session(), next.prompt()
-		if next.Reason == ReasonResume {
-			// The session may have ended before its first prompt was saved.
-			req.Prompt += "\n\nFor reference, this was your task:\n\n" + start
-		}
 	default:
-		req.Prompt = start + "\n\nYou have already worked on this."
-		if last := lastOutput(s); last != "" {
-			req.Prompt += " You reported:\n\n" + last
+		session := r.sessionFor(def, s, settings.Harness)
+		if h.Resumes() && session != "" {
+			req.SessionID, req.Prompt = session, next.prompt()
+			if next.Reason == ReasonResume {
+				// The session may have ended before its first prompt was saved.
+				req.Prompt += "\n\nFor reference, this was your task:\n\n" + start
+			}
+		} else {
+			activity := ""
+			if lastOutput(s) == "" {
+				activity = e.activityTail(r.ID, def.ID, len(s.Attempts)-1)
+			}
+			req.Prompt = handoverPrompt(start, *next, lastOutput(s), activity)
 		}
-		req.Prompt += "\n\n" + next.prompt()
 	}
 	a.Prompt = req.Prompt
 	n := len(s.Attempts) // the index this attempt is about to take
@@ -646,6 +678,38 @@ func lastOutput(s *Step) string {
 		}
 	}
 	return ""
+}
+
+// activityTail recovers useful context when an attempt failed before producing
+// a final response. Only recorded text is included, and the result is bounded.
+func (e *Engine) activityTail(run, step string, attempt int) string {
+	const limit = 12000
+	var text string
+	for n := attempt; n >= 0 && text == ""; n-- {
+		f, err := os.Open(e.eventPath(run, step, n))
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 4096), 1024*1024)
+		for scanner.Scan() {
+			var ev harness.Event
+			if json.Unmarshal(scanner.Bytes(), &ev) != nil || strings.TrimSpace(ev.Text) == "" {
+				continue
+			}
+			switch ev.Kind {
+			case harness.KindText, harness.KindTool, harness.KindNotice, harness.KindError:
+				if ev.Kind == harness.KindTool {
+					text += ev.Tool + ": " + ev.Text + "\n"
+				} else {
+					text += ev.Text + "\n"
+				}
+				text = tail(text, limit)
+			}
+		}
+		f.Close()
+	}
+	return strings.TrimSpace(text)
 }
 
 // complete records the end of attempt n and decides what happens next.
@@ -805,15 +869,65 @@ func (e *Engine) Answer(runID, stepID, answer string) error {
 	})
 }
 
+// ContinueOptions optionally changes the harness or model used by a stopped
+// agent step. Nil fields leave the existing choice alone. All applies the new
+// choice to future agent attempts throughout the run.
+type ContinueOptions struct {
+	Harness *string
+	Model   *string
+	All     bool
+}
+
 // Rerun reopens a step that has finished. With keep set the agent continues its
 // session, guided by message; otherwise the step starts again from scratch.
 func (e *Engine) Rerun(runID, stepID string, keep bool, message string) error {
+	return e.rerun(runID, stepID, keep, message, nil)
+}
+
+// Continue picks up a stopped agent, optionally with another harness or model.
+func (e *Engine) Continue(runID, stepID, message string, opt ContinueOptions) error {
+	return e.rerun(runID, stepID, true, message, &opt)
+}
+
+func (e *Engine) rerun(runID, stepID string, keep bool, message string, opt *ContinueOptions) error {
 	return e.act(runID, stepID, func(r *Run, def *workflow.Step, s *Step) error {
 		if s.Status == Running {
 			return errors.New("This step is still running")
 		}
 		if !e.ready(r, def) {
 			return errors.New("The steps before this one have not finished")
+		}
+		if opt != nil {
+			if def.Type != workflow.TypeAgent || (s.Status != Failed && s.Status != Cancelled) {
+				return errors.New("Only a failed or cancelled agent step can be continued with new settings")
+			}
+			if opt.Harness != nil || opt.Model != nil {
+				settings := e.agentSettings(r, def, s)
+				choice := AgentChoice{Harness: settings.Harness, Model: settings.Model}
+				if opt.Harness != nil {
+					choice.Harness = strings.TrimSpace(*opt.Harness)
+					choice.Model = "" // never inherit a model across a harness choice
+					if choice.Harness == "" {
+						return errors.New("Choose a harness")
+					}
+				}
+				if opt.Model != nil {
+					choice.Model = strings.TrimSpace(*opt.Model)
+				}
+				resolvedHarness, _ := e.resolveAgent(choice.Harness, choice.Model)
+				if _, err := e.opt.Harness(resolvedHarness); err != nil {
+					return err // validate before resetting or saving any choice
+				}
+				choice.Harness = resolvedHarness
+				if opt.All {
+					r.AgentOverride = &choice
+					for _, other := range r.Steps {
+						other.AgentOverride = nil
+					}
+				} else {
+					s.AgentOverride = &choice
+				}
+			}
 		}
 		r.clearLoops()
 		interrupted := s.Status != Succeeded

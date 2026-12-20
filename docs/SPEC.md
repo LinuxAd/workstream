@@ -115,7 +115,7 @@ steps:
 - **No templates in shell steps.** Values arrive as environment variables (`INPUT_X`, `STEP_X_OUTPUT`, `STEP_X_FIELD_Y`). Splicing agent output into a shell command would be an injection hole.
 - **Conditions.** `when: inputs.pr`, `when: inputs.kind == api` or `!=`. A false condition skips the step, and later steps carry on.
 - **Agent settings.** `harness`, `model`, `effort`, `permissions`, `timeout_minutes` (default 60), `budget_usd`, `session`, `produces`, `verdict`.
-- **`session: <step>`** continues a copy of an earlier step's conversation instead of starting fresh.
+- **`session: <step>`** continues a copy of an earlier step's conversation instead of starting fresh, provided the latest applicable session belongs to the same harness. Otherwise it receives the earlier output as context.
 - **`produces`** lists files that must exist afterwards. A missing file fails the step.
 - **`verdict: true`** makes an agent a judge. It must end with `VERDICT: PASS` or `VERDICT: FAIL`.
 - **`on_fail`** sends a failure to an earlier agent step, which resumes with the failure output. Everything after it then reruns. After `max` loops (default 3) the step fails and waits for a person.
@@ -141,10 +141,13 @@ A run is `running` if any step is running, else `waiting` if any step waits for 
 - **Asking a person.** Agents are told to make reasonable decisions and record them. If truly blocked they end with `NEEDS HUMAN: <question>`. The step waits, and the answer resumes the same session.
 - **Request changes.** The `revise` step resumes with the feedback; everything after it resets, and the run returns to the handoff.
 - **Rerun.** Any finished step can be rerun, fresh or with extra instructions in the same session. Later steps reset.
-- **Restart.** When the server stops, running steps are marked interrupted and can be resumed. Waiting handoffs are unaffected.
+- **Continue after a failure.** A stopped agent can continue with another harness or model. The choice is validated before anything resets and persists for later attempts of that step. An explicit run-wide option applies it to future agent attempts, including steps with their own workflow settings; running attempts and the source workflow do not change. A blank model after a harness switch means the target harness's default, not the previous harness's model.
+- **Session ownership.** Every attempt records its effective harness and model. Resume and fork use only a session owned by the selected harness that still represents the latest work; switching back never revives a session from before intervening attempts. Old runs use this only when their workflow makes ownership unambiguous. Terminal takeover is offered only for Claude-owned sessions.
+- **Cross-harness handover.** The new agent gets the original rendered task, the follow-up and the last final output. If there is none, a bounded tail of recorded textual activity is used instead. Output and activity are labelled as history, not instructions, and the agent is told to inspect the existing workspace. Conversation memory is not transferred, and permission enforcement can differ, especially for read-only steps. Attempts and event logs are preserved.
+- **Restart.** When the server stops, running steps are marked interrupted and can be resumed. Persisted continuation choices survive the restart. Waiting handoffs are unaffected.
 - **Cancel.** The whole process group is stopped, so child processes do not linger.
 - **Sleep.** Steps hold a `caffeinate` assertion, so a Mac does not idle to sleep while one is working. Closing the lid still sleeps; the step carries on afterwards.
-- **Harnesses without resumable sessions** are sent the original prompt, their previous output and the new message.
+- **Harnesses without resumable sessions** use the same bounded handover: original prompt, previous output or recorded activity, and the new message.
 
 ### Workspaces
 
@@ -188,9 +191,9 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available. Standard output becomes the step's output.
+The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available; a command without that placeholder ignores the selected model. Standard output becomes the step's output.
 
-**Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. A step that names its harness presumably needs it, so the choice at the start does not override it **(call)**. The choice is saved in the run's own copy of the workflow.
+**Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. A step that names its harness presumably needs it, so the choice at the start does not override it **(call)**. The choice is saved in the run's own copy of the workflow. A continuation override is the deliberate exception: it takes precedence over explicit step settings, either just for that step or for future attempts throughout the run when requested.
 
 #### Pi
 

@@ -37,7 +37,7 @@ steps:
 	if err := s.Library.Add(config.Source{Name: "src", Path: src}); err != nil {
 		t.Fatal(err)
 	}
-	s.Engine, err = engine.New(engine.Options{Dir: filepath.Join(home, "runs"), Harness: s.Harness,
+	s.Engine, err = engine.New(engine.Options{Dir: filepath.Join(home, "runs"), Harness: s.Harness, ResolveAgent: s.ResolveAgent,
 		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}})
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +163,77 @@ steps:
 	}
 	if run.Steps["plain"].Output != "from two" || run.Steps["named"].Output != "from one" {
 		t.Errorf("outputs = %+v", run.Steps)
+	}
+}
+
+func TestContinueWithHarnessThroughAPI(t *testing.T) {
+	h, _ := newServer(t)
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
+	os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte(`
+name: A
+steps: [{id: work, type: agent, harness: one, prompt: do the work}]
+`), 0o644)
+	if w := do(h, "POST", "/api/sources", `{"name":"agents","path":"`+src+`"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	var settings struct{ Config config.Config }
+	json.Unmarshal(do(h, "GET", "/api/settings", "").Body.Bytes(), &settings)
+	settings.Config.DefaultModel = "sonnet"
+	settings.Config.Harnesses = map[string]config.Harness{
+		"one": {Command: []string{"false"}},
+		"two": {Command: []string{"echo", "continued"}},
+	}
+	b, _ := json.Marshal(settings.Config)
+	if w := do(h, "PUT", "/api/settings", string(b)); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+
+	var started struct{ ID string }
+	w := do(h, "POST", "/api/runs", `{"source":"agents","name":"a"}`)
+	if w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	json.Unmarshal(w.Body.Bytes(), &started)
+	id := started.ID
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var run engine.Run
+		json.Unmarshal(do(h, "GET", "/api/runs/"+id, "").Body.Bytes(), &run)
+		if run.Status == engine.Failed {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("run = %+v", run)
+		}
+	}
+	base := "/api/runs/" + id + "/steps/work/rerun"
+	if w := do(h, "POST", base, `{"keep":true,"harness":"missing"}`); w.Code != 400 {
+		t.Fatalf("invalid continuation: %d %s", w.Code, w.Body)
+	}
+	var before engine.Run
+	json.Unmarshal(do(h, "GET", "/api/runs/"+id, "").Body.Bytes(), &before)
+	if len(before.Steps["work"].Attempts) != 1 || before.Steps["work"].Status != engine.Failed {
+		t.Fatalf("invalid choice reset the step: %+v", before.Steps["work"])
+	}
+	if w := do(h, "POST", base, `{"keep":true,"harness":"two","model":"chosen","all":true}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var run engine.Run
+		json.Unmarshal(do(h, "GET", "/api/runs/"+id, "").Body.Bytes(), &run)
+		if run.Status == engine.Succeeded {
+			a := run.Steps["work"].Attempts[1]
+			if a.Harness != "two" || a.Model != "chosen" || a.Output != "continued" {
+				t.Errorf("continued attempt = %+v", a)
+			}
+			if run.AgentOverride == nil || run.AgentOverride.Harness != "two" || run.Workflow.Steps[0].Harness != "one" {
+				t.Errorf("override scope = %+v, workflow harness %q", run.AgentOverride, run.Workflow.Steps[0].Harness)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("run = %+v", run)
+		}
 	}
 }
 

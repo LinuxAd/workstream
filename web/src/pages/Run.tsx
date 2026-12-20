@@ -5,10 +5,11 @@ import { AgentActivity, Terminal, useEvents } from "../components/Activity";
 import { Changes } from "../components/Diff";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
-import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, StatusBadge, statusText, stepNoun, Tabs } from "../components/ui";
+import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { type Change, del, filePath, get, post, put, type Run, type StepDef, type StepState } from "../lib/api";
+import { type Attempt as AgentAttempt, type Change, del, filePath, get, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
+import { harnessNames, modelHelp } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -301,6 +302,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
         <StatusBadge status={attempt.status} />
         <span className="muted">
           {duration(attempt.started_at, attempt.finished_at, now)}
+          {agent && ` · ${attempt.harness ?? "legacy harness"}${attempt.harness ? ` · ${attempt.model || "harness default"}` : ""}`}
           {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
           {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
         </span>
@@ -328,14 +330,14 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           {attempt.denials && <Denials list={attempt.denials} />}
         </div>
       )}
-      {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} session={!!attempt.session_id} />}
+      {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} session={!!attempt.session_id} harness={attempt.harness} />}
       {shown === "prompt" && (
         <div className="scroll pad">
           <pre className="source-text">{attempt.prompt}</pre>
         </div>
       )}
 
-      {latest && <StepActions run={run} def={def} state={state} session={attempt.session_id} />}
+      {latest && <StepActions run={run} def={def} state={state} attempt={attempt} />}
     </div>
   );
 }
@@ -355,18 +357,22 @@ function Denials({ list }: { list: string[] }) {
   );
 }
 
-function Log({ run, def, index, running, session }: { run: Run; def: StepDef; index: number; running: boolean; session: boolean }) {
+function Log({ run, def, index, running, session, harness }: { run: Run; def: StepDef; index: number; running: boolean; session: boolean; harness?: string }) {
   const events = useEvents(run.id, def.id, index);
   if (!events) return <div className="scroll" />;
   // Only Claude Code reports structured events. Other programs write lines.
-  const lines = def.type === "shell" || (!session && events.some((e) => e.kind === "text"));
+  const lines = def.type === "shell" || (harness !== undefined && harness !== "claude") || (!session && events.some((e) => e.kind === "text"));
   return lines ? <Terminal events={events} running={running} /> : <AgentActivity events={events} running={running} />;
 }
 
-function StepActions({ run, def, state, session }: { run: Run; def: StepDef; state: StepState; session?: string }) {
+function StepActions({ run, def, state, attempt: current }: { run: Run; def: StepDef; state: StepState; attempt?: AgentAttempt }) {
   const { attempt, toast } = useStore();
   const [text, setText] = useDraft(`${run.id}/${def.id}`);
   const [open, setOpen] = useState(false);
+  const [harness, setHarness] = useState(current?.harness ?? def.harness ?? run.agent_override?.harness ?? run.workflow.defaults.harness ?? "");
+  const [model, setModel] = useState(current?.model ?? def.model ?? run.workflow.defaults.model ?? "");
+  const [all, setAll] = useState(false);
+  const settings = useLoad(() => get<Settings>("/settings"), []);
   const act = (action: string, body: object = {}) => async () => {
     if (await attempt(() => post(`/runs/${run.id}/steps/${def.id}/${action}`, body))) {
       setText("");
@@ -374,6 +380,12 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
     }
   };
   const agent = def.type === "agent";
+  const showForm = () => {
+    setHarness(current?.harness ?? def.harness ?? run.agent_override?.harness ?? run.workflow.defaults.harness ?? "");
+    setModel(current?.model ?? def.model ?? run.workflow.defaults.model ?? "");
+    setAll(false);
+    setOpen(true);
+  };
 
   if (state.status === "running") return null;
   if (state.status === "waiting" && state.question) {
@@ -397,12 +409,17 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
 
   const failed = state.status === "failed";
   const stopped = failed || state.status === "cancelled";
-  const takeOver = session && (
+  const config = settings.data?.config;
+  const selectedHarness = harness || config?.default_harness || "claude";
+  const changedHarness = !!current?.harness && selectedHarness !== current.harness;
+  const unavailable = settings.data?.found[selectedHarness] === false;
+  const session = current?.session_id;
+  const takeOver = session && current?.harness === "claude" && (
     <>
       <Button
         kind="quiet"
         icon={SquareTerminal}
-        tip="Open this conversation in your terminal, and carry on with the agent yourself"
+        tip="Open this Claude conversation in your terminal, and carry on with the agent yourself"
         onClick={() => attempt(() => post(`/runs/${run.id}/open`, { target: "terminal", session }))}
       >
         Take over in terminal
@@ -411,7 +428,7 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
         kind="quiet"
         icon={Copy}
         aria-label="Copy session command"
-        tip="Copy the command that opens this conversation, to paste in any terminal"
+        tip="Copy the command that opens this Claude conversation, to paste in any terminal"
         onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && claude --resume ${session}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
       />
     </>
@@ -429,14 +446,47 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
           placeholder={stopped ? "Anything the agent should know? (optional)" : "What should be different?"}
         />
       )}
+      {open && agent && stopped && (
+        <div className="continuation-options">
+          <div className="decision-fields">
+            <Labelled label="Harness" help="The choice is kept for later attempts of this step.">
+              <select aria-label="Continuation harness" value={selectedHarness} onChange={(e) => { setHarness(e.target.value); setModel(""); }}>
+                {harnessNames(config ?? {}, current?.harness).map((name) => (
+                  <option key={name} value={name} disabled={settings.data?.found[name] === false && name !== current?.harness}>
+                    {name}{settings.data?.found[name] === false ? " (not installed)" : ""}
+                  </option>
+                ))}
+              </select>
+            </Labelled>
+            <Labelled label="Model" help={config ? modelHelp(config, selectedHarness) : "Leave blank to use the harness default."}>
+              <input aria-label="Continuation model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="Harness default" spellCheck={false} />
+            </Labelled>
+          </div>
+          <Switch checked={all} onChange={setAll} tip="Applies only to attempts started after this one. It does not edit the workflow or change attempts already running">
+            Use for future agent attempts throughout this run
+          </Switch>
+          {all && <p className="help">This includes steps with explicit workflow settings. Running attempts and the source workflow stay unchanged.</p>}
+          {changedHarness && (
+            <p className="continuation-warning">
+              Conversation memory is not transferred: the new harness receives the task and recent recorded output as history. Permission enforcement may change{(def.permissions ?? run.workflow.defaults.permissions) === "read" ? "; in particular, this read-only step may be able to write" : ""}. Inspect the new harness's rules before continuing.
+            </p>
+          )}
+        </div>
+      )}
       <footer>
         {takeOver}
         <span className="spacer" />
         {open && agent ? (
           <>
             <Button onClick={() => setOpen(false)}>Back</Button>
-            <Button kind="primary" icon={StepForward} tip="The agent keeps its memory of this step. Later steps run again" disabled={!stopped && !text.trim()} onClick={act("rerun", { keep: true, text })}>
-              Continue session
+            <Button
+              kind="primary"
+              icon={StepForward}
+              tip={changedHarness ? "Continue with bounded history instead of the old conversation. Later steps run again" : "The agent keeps its session when the harness owns one. Later steps run again"}
+              disabled={(!stopped && !text.trim()) || unavailable}
+              onClick={act("rerun", stopped ? { keep: true, text, harness: selectedHarness, model, all } : { keep: true, text })}
+            >
+              {stopped ? "Continue" : "Continue session"}
             </Button>
           </>
         ) : (
@@ -450,7 +500,7 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
               {agent ? "Start again" : "Run again"}
             </ConfirmButton>
             {agent && (
-              <Button kind={stopped ? "primary" : undefined} icon={StepForward} tip={stopped ? "Pick up where the agent stopped, with a note from you if you like" : "Tell the agent what to do differently. It remembers what it did"} onClick={() => setOpen(true)}>
+              <Button kind={stopped ? "primary" : undefined} icon={StepForward} tip={stopped ? "Pick up where the agent stopped, optionally with another harness or model" : "Tell the agent what to do differently. It remembers what it did"} onClick={showForm}>
                 {stopped ? "Continue" : "Ask for changes"}
               </Button>
             )}

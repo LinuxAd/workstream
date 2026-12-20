@@ -88,6 +88,8 @@ export interface SourceStatus {
 
 export interface Attempt {
   reason: string;
+  harness?: string;
+  model?: string;
   message?: string;
   prompt?: string;
   status: Status;
@@ -110,8 +112,14 @@ export interface ChildRun {
   error?: string;
 }
 
+export interface AgentChoice {
+  harness: string;
+  model?: string;
+}
+
 export interface StepState {
   status: Status;
+  agent_override?: AgentChoice;
   output?: string;
   error?: string;
   question?: string;
@@ -133,6 +141,7 @@ export interface Run {
   finished_at?: string;
   steps: Record<string, StepState>;
   parent_run_id?: string;
+  agent_override?: AgentChoice;
 }
 
 export interface RunSummary {
