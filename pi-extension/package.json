@@ -1,0 +1,12 @@
+{
+  "name": "pi-workstream",
+  "version": "0.1.0",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}
