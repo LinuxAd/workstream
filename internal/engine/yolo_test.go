@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/workstream/internal/harness"
 )
 
 func TestYoloWaitingHandoff(t *testing.T) {

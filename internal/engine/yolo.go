@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/harness"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 // Bound decision loops separately from workflow check retries, even across resets.
