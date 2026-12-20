@@ -7,6 +7,7 @@ import { useLoad, useStore, useTitle } from "../lib/store";
 import { AddSource } from "./Workflows";
 
 const presets: Record<string, string[]> = {
+  pi: ["pi", "-p"],
   codex: ["codex", "exec", "--sandbox", "workspace-write", "-"],
   gemini: ["gemini", "--yolo", "-p", "{{prompt}}"],
   opencode: ["opencode", "run", "{{prompt}}"],

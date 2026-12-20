@@ -73,10 +73,17 @@ harnesses:
 
 Use it with `harness: codex` on a step, or make it the default. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue.
 
+### Pi
+
+Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] }`. Log in to a provider and pick a default model in Pi first. Changing provider later, to OpenRouter for example, is done in Pi and needs no change here.
+
+- Pi always uses its own default model. `model`, `effort` and `budget_usd` on a step are ignored.
+- `permissions` is ignored too. Pi never asks before acting, so **even a `read` step can change files and run commands**.
+
 ## Safety
 
 - The server listens on 127.0.0.1 only, and rejects requests from other sites.
-- Agent steps use Claude Code's `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step.
+- Claude Code steps use its `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step.
 - Runs on an existing repo use a separate worktree and branch by default.
 - Workflows can run shell commands. Read any that you did not write before running them.
 

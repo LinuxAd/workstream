@@ -189,6 +189,16 @@ harnesses:
 
 The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available. Standard output becomes the step's output.
 
+#### Pi
+
+Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the final answer comes back on stdout, and a model error exits non-zero, which fails the step. It is a suggestion in Settings, with no code of its own.
+
+- **The command names no model (call).** Pi's own default applies, so the provider can change (Vertex to OpenRouter, say) without touching Workstream or any workflow. It also avoids a trap: Pi resolves the `opus`, `sonnet` and `haiku` used in workflows to whichever provider it matches first, which fails if that provider has no login.
+- **Not supported:** `model`, `effort`, `budget_usd`, tool activity, cost, and resuming a session. Follow-ups resend the earlier work, as for any command.
+- **`permissions` is not enforced.** Pi has no permission modes, so a `read` step can still write. Keep review steps on Claude Code where that matters.
+
+A built-in Pi harness is the next step if those limits get in the way. `pi --mode json` reports tool calls, cost and a session id; `--session` and `--fork` resume and copy; `--tools read,grep,find,ls` gives a true read-only step. Two things to handle: in JSON mode a model error still exits 0, so the last message's `stopReason` must be checked, and model names would need mapping per provider.
+
 ### Security
 
 The server can run commands, so a malicious web page must not be able to reach it. It listens on 127.0.0.1 only, rejects unknown `Host` headers (DNS rebinding) and rejects cross-origin requests. File access is confined to the run's workspace, with symlinks resolved. Workflows can run shell commands, so only add sources you trust.
