@@ -1,0 +1,95 @@
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Button, Empty, StatusBadge } from "../components/ui";
+import type { RunSummary } from "../lib/api";
+import { ago, duration, money, tilde } from "../lib/format";
+import { useClock, useStore, useTitle } from "../lib/store";
+
+function headline(r: RunSummary): string {
+  const at = r.steps.find((s) => s.status === r.status);
+  if (r.status === "waiting") return at?.asking ? `${at.name} has a question for you` : at?.name ?? "";
+  if (r.status === "running") return r.steps.filter((s) => s.status === "running").map((s) => s.name).join(", ");
+  if (r.status === "failed") return `${at?.name}: ${at?.error}`;
+  return "";
+}
+
+function Progress({ run }: { run: RunSummary }) {
+  return (
+    <span className="progress" aria-hidden>
+      {run.steps.map((s) => (
+        <i key={s.id} className={s.status} title={s.name} />
+      ))}
+    </span>
+  );
+}
+
+function RunRow({ run, now }: { run: RunSummary; now: number }) {
+  const line = headline(run);
+  return (
+    <Link to={`/runs/${run.id}`} className={`run-row ${run.status}`}>
+      <div className="run-main">
+        <strong>{run.title}</strong>
+        <span className="muted">
+          {run.workflow}
+          {run.project && ` in ${tilde(run.project)}`}
+        </span>
+        {line && <span className="run-line">{line}</span>}
+      </div>
+      <Progress run={run} />
+      <div className="run-side">
+        <StatusBadge status={run.status} />
+        <span className="muted">
+          {run.status === "running" ? duration(run.created_at, undefined, now) : ago(run.updated_at, now)}
+          {run.cost_usd > 0 && ` · ${money(run.cost_usd)}`}
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+export function RunsPage() {
+  const { runs } = useStore();
+  const [limit, setLimit] = useState(20);
+  const navigate = useNavigate();
+  const now = useClock(true);
+  useTitle("Runs");
+  if (!runs) return null;
+  const groups: [string, RunSummary[]][] = [
+    ["Your turn", runs.filter((r) => r.status === "waiting")],
+    ["Running", runs.filter((r) => r.status === "running")],
+    ["Finished", runs.filter((r) => r.status !== "waiting" && r.status !== "running")],
+  ];
+  return (
+    <div className="page">
+      <header className="page-head">
+        <h1>Runs</h1>
+        <Button kind="primary" icon={Plus} onClick={() => navigate("/workflows")}>
+          Start a run
+        </Button>
+      </header>
+      {runs.length === 0 && (
+        <Empty title="Nothing has run yet">
+          <p>Pick a workflow and give it something to do. “Take the tour” shows how handoffs work in about two minutes.</p>
+          <Link to="/workflows">Choose a workflow</Link>
+        </Empty>
+      )}
+      {groups.map(
+        ([title, list]) =>
+          list.length > 0 && (
+            <section key={title} className="group">
+              <h2>{title}</h2>
+              {list.slice(0, title === "Finished" ? limit : undefined).map((r) => (
+                <RunRow key={r.id} run={r} now={now} />
+              ))}
+              {title === "Finished" && list.length > limit && (
+                <Button kind="quiet" onClick={() => setLimit(limit + 50)}>
+                  Show more
+                </Button>
+              )}
+            </section>
+          ),
+      )}
+    </div>
+  );
+}

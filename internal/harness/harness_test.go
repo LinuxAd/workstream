@@ -1,0 +1,106 @@
+package harness
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func script(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(p, []byte("#!/bin/bash\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestClaudeStream(t *testing.T) {
+	dir := t.TempDir()
+	bin := script(t, `cat > prompt.txt; printf '%s\n' "$@" > args.txt
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Hello"}]}}'
+echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"'$PWD'/a/b.txt","content":"hi"}}]}}'
+echo '{"type":"user","session_id":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":false}]}}'
+echo '{"type":"assistant","parent_tool_use_id":"t9","session_id":"s1","message":{"content":[{"type":"text","text":"subagent noise"}]}}'
+echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"result":"Done","total_cost_usd":0.5,"num_turns":3,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}]}'`)
+	// macOS temp directories are symlinks, and $PWD is resolved.
+	dir, _ = filepath.EvalSymlinks(dir)
+	var events []Event
+	res, err := Claude{Bin: bin}.Run(context.Background(), Request{Dir: dir, Prompt: "do it", System: "sys", Model: "opus", Permissions: "read", SessionID: "old", Fork: true}, func(e Event) { events = append(events, e) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output != "Done" || res.SessionID != "s1" || res.CostUSD != 0.5 || res.Turns != 3 || len(res.Denials) != 1 || res.Denials[0] != "Bash rm -rf /" {
+		t.Errorf("result = %+v", res)
+	}
+	var kinds []string
+	for _, e := range events {
+		kinds = append(kinds, e.Kind)
+	}
+	if got := strings.Join(kinds, " "); got != "session text tool tool_result" {
+		t.Errorf("events = %s", got)
+	}
+	if events[2].Text != "a/b.txt" || events[2].Detail != "hi" {
+		t.Errorf("tool event = %+v", events[2])
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	for _, want := range []string{"--resume\nold\n--fork-session", "--model\nopus", "dontAsk", "disableAllHooks"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("args lack %q", want)
+		}
+	}
+	if p, _ := os.ReadFile(filepath.Join(dir, "prompt.txt")); string(p) != "do it" {
+		t.Errorf("prompt = %q", p)
+	}
+}
+
+func TestClaudeFailures(t *testing.T) {
+	cases := map[string]struct{ body, want string }{
+		"api error": {`echo '{"type":"result","subtype":"success","is_error":true,"result":"Bad model"}'; exit 1`, "Bad model"},
+		"budget":    {`echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true}'; exit 1`, "budget limit"},
+		"stderr":    {`echo 'No conversation found' >&2; exit 1`, "No conversation found"},
+		"silent":    {`exit 0`, "without giving a result"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Claude{Bin: script(t, c.body)}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestCommandHarness(t *testing.T) {
+	run := func(argv ...string) (Result, error) {
+		return Command{Argv: argv}.Run(context.Background(), Request{Dir: t.TempDir(), System: "S", Prompt: "P", Model: "m"}, func(Event) {})
+	}
+	if res, err := run("cat"); err != nil || res.Output != "S\n\nP" {
+		t.Errorf("stdin: %+v %v", res, err)
+	}
+	if res, err := run("echo", "{{model}}:{{prompt}}"); err != nil || res.Output != "m:S\n\nP" {
+		t.Errorf("argument: %+v %v", res, err)
+	}
+	if _, err := run("bash", "-c", "echo nope >&2; exit 3"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("failure: %v", err)
+	}
+}
+
+func TestCancelStopsChildren(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := Exec(ctx, dir, nil, []string{"bash", "-c", "(sleep 2; touch survived) & wait"}, "", func(string) {}, func(string) {})
+	if err == nil || time.Since(start) > 1500*time.Millisecond {
+		t.Errorf("err = %v after %s", err, time.Since(start))
+	}
+	time.Sleep(2200 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(dir, "survived")); err == nil {
+		t.Error("child process outlived the cancelled step")
+	}
+}

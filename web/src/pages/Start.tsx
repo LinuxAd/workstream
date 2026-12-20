@@ -1,0 +1,136 @@
+import { Play } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Flow } from "../components/Flow";
+import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
+import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
+import { slug, tilde } from "../lib/format";
+import { useLoad, useStore, useTitle } from "../lib/store";
+
+interface Repo {
+  name: string;
+  path: string;
+}
+
+export function StartPage() {
+  const { source, name } = useParams();
+  const from = useSearchParams()[0].get("from");
+  const { data, error } = useLoad(async () => {
+    const [detail, settings, repos, previous] = await Promise.all([
+      get<Detail>(`/workflows/${source}/${name}`),
+      get<Settings>("/settings"),
+      get<Repo[]>("/repos"),
+      from ? get<Run>(`/runs/${from}`) : null,
+    ]);
+    return { detail, settings, repos, previous };
+  }, [source, name, from]);
+  useTitle(data?.detail.workflow?.name ?? "Start a run");
+  if (error) return <PageFailure>{error}</PageFailure>;
+  if (!data) return null;
+  const { detail } = data;
+  if (!detail.workflow || detail.issues.length) {
+    return (
+      <PageFailure>
+        This workflow has a problem, so it cannot run: {detail.issues[0]?.message}. <Link to={`/workflows/${detail.id}`}>Fix it in the builder</Link>
+      </PageFailure>
+    );
+  }
+  return <StartForm key={detail.id} {...data} workflow={detail.workflow} source={source!} name={name!} />;
+}
+
+function StartForm({ workflow: w, settings, repos, previous, source, name }: { workflow: Workflow; settings: Settings; repos: Repo[]; previous: Run | null; source: string; name: string }) {
+  const navigate = useNavigate();
+  const { attempt } = useStore();
+  const inputs = w.inputs ?? [];
+  const [values, setValues] = useState<Record<string, string>>(previous?.inputs ?? {});
+  const [project, setProject] = useState<string | null>(null);
+  const [repo, setRepo] = useState(() => previous?.workspace.repo ?? (previous?.workspace.type === "repo" ? previous.workspace.path : localStorage.getItem("last-repo")) ?? "");
+  const [inPlace, setInPlace] = useState(previous?.workspace.type === "repo" && !previous.workspace.repo);
+
+  const subject = inputs.map((f) => (f.type === "text" || f.type === "string" ? values[f.id] : "")).find((v) => v?.trim()) ?? "";
+  const projectName = project ?? slug(subject);
+  const missing = inputs.find((f) => f.required && !(values[f.id] ?? f.default ?? "").trim());
+  const blocked = missing ? "Fill in what is required first" : w.workspace === "new" && !projectName ? "Name the project" : w.workspace === "repo" && !repo.trim() ? "Choose a repo" : null;
+  const known = repos.some((r) => r.path === repo);
+  const [other, setOther] = useState(repo !== "" && !known);
+  const full = w.steps.filter((s) => (s.permissions ?? w.defaults.permissions) === "full" && s.type === "agent");
+
+  const start = () =>
+    attempt(async () => {
+      if (repo) localStorage.setItem("last-repo", repo);
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace });
+      navigate(`/runs/${id}`);
+    });
+
+  return (
+    <div className="page wide start">
+      <form
+        onSubmit={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !blocked) start();
+        }}
+      >
+        <header>
+          <h1>{w.name}</h1>
+          <p className="lede">{w.description}</p>
+        </header>
+
+        <FieldForm fields={inputs} values={values} autoFocus onChange={(id, v) => setValues((o) => ({ ...o, [id]: v }))} />
+
+        {w.workspace === "new" && (
+          <Labelled label="Project name" help={projectName ? `Creates ${tilde(settings.projects_path)}/${slug(projectName, 20)}` : "Used as the folder name"}>
+            <input value={projectName} onChange={(e) => setProject(e.target.value)} spellCheck={false} />
+          </Labelled>
+        )}
+        {w.workspace === "repo" && (
+          <>
+            <Labelled label="Repo to work in" required>
+              <select
+                value={other ? "other" : repo}
+                onChange={(e) => {
+                  setOther(e.target.value === "other");
+                  setRepo(e.target.value === "other" ? "" : e.target.value);
+                }}
+              >
+                <option value="">Choose…</option>
+                {repos.map((r) => (
+                  <option key={r.path} value={r.path}>
+                    {r.name}
+                  </option>
+                ))}
+                <option value="other">Somewhere else…</option>
+              </select>
+            </Labelled>
+            {other && (
+              <Labelled label="Path to the repo">
+                <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/code/my-project" spellCheck={false} />
+              </Labelled>
+            )}
+            <div className="labelled">
+              <Switch checked={!inPlace} onChange={(v) => setInPlace(!v)}>
+                Keep it separate from my working copy
+              </Switch>
+              <span className="help">
+                {inPlace
+                  ? "Agents will edit the files in your working copy directly, on the branch that is checked out."
+                  : "Works in a git worktree on a new branch, starting from your last commit. Uncommitted changes are not included."}
+              </span>
+            </div>
+          </>
+        )}
+        {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
+
+        <footer className="start-foot">
+          <Button kind="primary" icon={Play} disabled={!!blocked} onClick={start}>
+            Start
+          </Button>
+          <span className="muted">{blocked ?? "⌘ Enter"}</span>
+        </footer>
+      </form>
+      <aside>
+        <h2>What will happen</h2>
+        <Flow steps={w.steps} />
+      </aside>
+    </div>
+  );
+}

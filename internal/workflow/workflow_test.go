@@ -1,0 +1,149 @@
+package workflow
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const valid = `
+name: Demo
+inputs:
+  - id: idea
+    required: true
+  - id: kind
+    type: select
+    options: [api, cli]
+    default: api
+workspace: new
+defaults: { model: sonnet }
+steps:
+  - id: plan
+    type: agent
+    prompt: "Plan {{inputs.idea}}"
+    produces: [docs/plan.md]
+  - id: ok
+    type: handoff
+    revise: plan
+    fields: [{ id: name }]
+  - id: build
+    type: agent
+    model: opus
+    session: plan
+    prompt: "Call it {{ steps.ok.fields.name }}. Ignore {{ .Values.other }}"
+  - id: test
+    type: shell
+    run: make test
+    on_fail: { retry: build }
+  - id: lint
+    type: shell
+    needs: [build]
+    when: inputs.kind == api
+    run: make lint
+`
+
+func TestParseResolvesDefaults(t *testing.T) {
+	w, issues := Parse([]byte(valid))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	if got := w.Step("ok").Needs; !reflect.DeepEqual(got, []string{"plan"}) {
+		t.Errorf("implicit needs = %v", got)
+	}
+	if got := w.Step("plan").Needs; got == nil || len(got) != 0 {
+		t.Errorf("first step needs = %v", got)
+	}
+	if w.Step("test").OnFail.Max != DefaultMaxLoops {
+		t.Error("on_fail.max default not applied")
+	}
+	if s := w.Settings(w.Step("plan")); s.Model != "sonnet" || s.Permissions != "auto" || s.TimeoutMinutes != 60 {
+		t.Errorf("settings = %+v", s)
+	}
+	if s := w.Settings(w.Step("build")); s.Model != "opus" {
+		t.Errorf("step model should win, got %q", s.Model)
+	}
+	if got := w.Descendants("build"); !reflect.DeepEqual(got, []string{"test", "lint"}) {
+		t.Errorf("descendants = %v", got)
+	}
+}
+
+func TestValidationMessages(t *testing.T) {
+	step := func(s string) string { return "name: X\ninputs: [{id: a}]\nsteps:\n" + s }
+	cases := map[string]struct{ src, want string }{
+		"empty":            {"", "empty"},
+		"unknown key":      {"name: X\nstepz: []", `unknown setting "stepz"`},
+		"wrong type":       {"name: X\nsteps: nope", "expected a list"},
+		"no name":          {"steps: [{id: a, type: shell, run: ls}]", "needs a name"},
+		"bad id":           {step("- {id: A B, type: shell, run: ls}"), "needs an id"},
+		"duplicate":        {step("- {id: a, type: shell, run: ls}\n- {id: a, type: shell, run: ls}"), "share the id"},
+		"cycle":            {step("- {id: a, type: shell, run: ls, needs: [b]}\n- {id: b, type: shell, run: ls}"), "circle"},
+		"missing need":     {step("- {id: a, type: shell, run: ls, needs: [zz]}"), "does not exist"},
+		"unknown input":    {step("- {id: a, type: agent, prompt: 'hi {{inputs.b}}'}"), `no input called "b"`},
+		"later reference":  {step("- {id: a, type: agent, prompt: '{{steps.b.output}}'}\n- {id: b, type: shell, run: ls}"), "has not run"},
+		"shell template":   {step("- {id: a, type: shell, run: 'echo {{inputs.a}}'}"), "environment variables"},
+		"revise forward":   {step("- {id: a, type: handoff, revise: b}\n- {id: b, type: agent, prompt: x}"), "earlier agent"},
+		"on_fail no judge": {step("- {id: a, type: agent, prompt: x}\n- {id: b, type: agent, prompt: x, on_fail: {retry: a}}"), "verdict: true"},
+		"misplaced key":    {step("- {id: a, type: shell, run: ls, prompt: x}"), "prompt does not apply"},
+		"escape":           {step("- {id: a, type: agent, prompt: x, produces: [../x]}"), "inside the workspace"},
+		"bad when":         {step("- {id: a, type: shell, run: ls, when: 'inputs.a > 3'}"), "cannot read"},
+		"permissions":      {step("- {id: a, type: agent, prompt: x, permissions: yolo}"), "permissions must be"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(c.src))
+			for _, i := range issues {
+				if strings.Contains(i.String(), c.want) {
+					return
+				}
+			}
+			t.Errorf("want an issue containing %q, got %v", c.want, issues)
+		})
+	}
+}
+
+func TestRenderAndConditions(t *testing.T) {
+	v := Values{
+		Inputs:  map[string]string{"a": "{{inputs.b}}", "b": "no", "yes": "true", "off": "false"},
+		Outputs: map[string]string{"s-1": "out"},
+		Fields:  map[string]map[string]string{"h": {"f": "val"}},
+	}
+	if got := v.Render("{{inputs.a}} {{ steps.s-1.output }} {{steps.h.fields.f}} {{ .Other }}"); got != "{{inputs.b}} out val {{ .Other }}" {
+		t.Errorf("render = %q", got)
+	}
+	for when, want := range map[string]bool{
+		"": true, "inputs.yes": true, "inputs.off": false, "inputs.b == no": true,
+		"inputs.b != 'no'": false, `steps.h.fields.f == "val"`: true,
+	} {
+		if v.Test(when) != want {
+			t.Errorf("Test(%q) != %v", when, want)
+		}
+	}
+	env := strings.Join(v.Env(), "\n")
+	for _, want := range []string{"INPUT_B=no", "STEP_S_1_OUTPUT=out", "STEP_H_FIELD_F=val"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %s", want)
+		}
+	}
+}
+
+func TestCheckValues(t *testing.T) {
+	fs := []Field{{ID: "a", Label: "A", Type: "string", Required: true}, {ID: "b", Type: "boolean"}, {ID: "c", Label: "C", Type: "select", Options: []string{"x"}, Default: "x"}}
+	if _, err := CheckValues(fs, map[string]string{"a": " "}); err == nil {
+		t.Error("blank required value accepted")
+	}
+	if _, err := CheckValues(fs, map[string]string{"a": "1", "c": "z"}); err == nil {
+		t.Error("unknown option accepted")
+	}
+	got, err := CheckValues(fs, map[string]string{"a": "1"})
+	if err != nil || got["b"] != "false" || got["c"] != "x" {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestAuthoringExampleIsValid(t *testing.T) {
+	_, rest, _ := strings.Cut(Authoring, "```yaml\n")
+	src, _, _ := strings.Cut(rest, "```")
+	if _, issues := Parse([]byte(src)); len(issues) > 0 {
+		t.Error(issues)
+	}
+}

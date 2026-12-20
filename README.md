@@ -1,1 +1,92 @@
-# Multi-tasker
+# Workstream
+
+Build and run workflows of Claude Code sessions, shell commands and **handoffs**: the points where work stops and waits for you.
+
+- **Repeat a task.** Describe it once in YAML, then run it with different inputs.
+- **Grow an idea.** Start with a sentence and finish with a working, tested project, deciding only what needs deciding.
+
+Everything runs on your machine, using your existing Claude Code login, `CLAUDE.md`, skills and permission rules.
+
+## Start
+
+You need Go 1.27+, Node 22.12+ (an nvm copy is found automatically), git and [Claude Code](https://claude.com/claude-code).
+
+```sh
+make install    # builds one binary and puts it in ~/.local/bin
+workstream      # opens http://localhost:4400
+```
+
+Then add a source of workflows, such as `git@github.com:LinuxAd/workstream-workflows.git`, and run **Take the tour**.
+
+## How it works
+
+A workflow is a YAML file in a git repo of your own. Its steps form a graph:
+
+| Step | What it does |
+|---|---|
+| **Agent** | Runs Claude Code, or another command-line harness, on a prompt |
+| **Command** | Runs a shell script, such as your tests |
+| **Handoff** | Stops for you to read, edit, approve or send back |
+
+```yaml
+name: Write a changelog
+workspace: repo
+steps:
+  - id: draft
+    type: agent
+    prompt: Summarise the commits since the last tag in CHANGELOG.md, for users.
+    produces: [CHANGELOG.md]
+  - id: approve
+    type: handoff
+    message: Edit it directly, or send it back with comments.
+    revise: draft
+  - id: check
+    type: shell
+    run: npx markdownlint-cli CHANGELOG.md
+    on_fail: { retry: draft }
+```
+
+Steps pass their results on, run in parallel when they can, and loop back to an agent when a check fails. An agent that is truly stuck can ask you a question and carry on in the same session.
+
+Workflows can be made in the visual builder, written by hand, or drafted by Claude from a description. [The authoring guide](internal/workflow/authoring.md) covers the whole format.
+
+## Where things are
+
+| | |
+|---|---|
+| Settings | `~/.workstream/config.yaml` |
+| Run history and logs | `~/.workstream/runs/` |
+| Worktrees for runs on existing repos | `~/.workstream/worktrees/` |
+| New projects | Your projects folder, set in Settings |
+
+Set `WORKSTREAM_HOME` to keep this somewhere else.
+
+## Other harnesses
+
+Any program that takes a prompt and prints an answer can run agent steps. Add it in Settings, or in `config.yaml`:
+
+```yaml
+harnesses:
+  codex:
+    command: [codex, exec, --sandbox, workspace-write, "-"]
+```
+
+Use it with `harness: codex` on a step, or make it the default. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue.
+
+## Safety
+
+- The server listens on 127.0.0.1 only, and rejects requests from other sites.
+- Agent steps use Claude Code's `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step.
+- Runs on an existing repo use a separate worktree and branch by default.
+- Workflows can run shell commands. Read any that you did not write before running them.
+
+## Development
+
+```sh
+make test       # Go and frontend tests
+make run        # build and start
+make dev        # frontend with live reload, beside a running server
+workstream validate workflows/*.yaml
+```
+
+The design, and the reasons behind it, are in [docs/SPEC.md](docs/SPEC.md).

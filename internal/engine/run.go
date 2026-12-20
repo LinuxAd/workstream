@@ -1,0 +1,188 @@
+package engine
+
+import (
+	"strings"
+	"time"
+
+	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/multi-tasker/internal/workspace"
+)
+
+type Status string
+
+const (
+	Pending   Status = "pending"
+	Running   Status = "running"
+	Waiting   Status = "waiting"
+	Succeeded Status = "succeeded"
+	Failed    Status = "failed"
+	Skipped   Status = "skipped"
+	Cancelled Status = "cancelled"
+)
+
+type Run struct {
+	ID         string              `json:"id"`
+	Title      string              `json:"title"`
+	WorkflowID string              `json:"workflow_id"` // source/name
+	Workflow   *workflow.Workflow  `json:"workflow"`
+	Inputs     map[string]string   `json:"inputs"`
+	Workspace  workspace.Workspace `json:"workspace"`
+	Status     Status              `json:"status"`
+	CreatedAt  time.Time           `json:"created_at"`
+	UpdatedAt  time.Time           `json:"updated_at"`
+	FinishedAt *time.Time          `json:"finished_at,omitempty"`
+	Steps      map[string]*Step    `json:"steps"`
+}
+
+// Step is the state of one workflow step within a run.
+type Step struct {
+	Status Status `json:"status"`
+	Output string `json:"output,omitempty"`
+	Error  string `json:"error,omitempty"`
+	// Question is set while an agent waits for an answer.
+	Question string            `json:"question,omitempty"`
+	Fields   map[string]string `json:"fields,omitempty"`
+	// Loops counts how often on_fail has sent work back since a person last
+	// stepped in or the step last passed.
+	Loops    int       `json:"loops,omitempty"`
+	Attempts []Attempt `json:"attempts"`
+	// Next is the follow-up to open the next attempt with, if any.
+	Next *FollowUp `json:"next,omitempty"`
+}
+
+// FollowUp continues earlier work rather than starting a step afresh.
+type FollowUp struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+const (
+	ReasonStart    = "start"
+	ReasonFeedback = "feedback" // a person asked for changes
+	ReasonAnswer   = "answer"   // a person answered the agent's question
+	ReasonCheck    = "check"    // a later step failed
+	ReasonResume   = "resume"   // picking up after an interruption or error
+)
+
+type Attempt struct {
+	Reason     string     `json:"reason"`
+	Message    string     `json:"message,omitempty"`
+	Prompt     string     `json:"prompt,omitempty"`
+	Status     Status     `json:"status"`
+	Output     string     `json:"output,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	SessionID  string     `json:"session_id,omitempty"`
+	CostUSD    float64    `json:"cost_usd,omitempty"`
+	Turns      int        `json:"turns,omitempty"`
+	Denials    []string   `json:"denials,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+func (s *Step) current() *Attempt {
+	if len(s.Attempts) == 0 {
+		return nil
+	}
+	return &s.Attempts[len(s.Attempts)-1]
+}
+
+// session returns the most recent agent session for the step.
+func (s *Step) session() string {
+	for i := len(s.Attempts) - 1; i >= 0; i-- {
+		if id := s.Attempts[i].SessionID; id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func (s *Step) done() bool { return s.Status == Succeeded || s.Status == Skipped }
+
+// settle works out the run's status from its steps.
+func (r *Run) settle(now time.Time) {
+	n := map[Status]int{}
+	for _, s := range r.Steps {
+		n[s.Status]++
+	}
+	switch {
+	case n[Running] > 0:
+		r.Status = Running
+	case n[Waiting] > 0:
+		r.Status = Waiting
+	case n[Failed] > 0:
+		r.Status = Failed
+	case n[Cancelled] > 0:
+		r.Status = Cancelled
+	default:
+		r.Status = Succeeded
+	}
+	r.UpdatedAt = now
+	if r.Status == Running || r.Status == Waiting {
+		r.FinishedAt = nil
+	} else if r.FinishedAt == nil {
+		r.FinishedAt = &now
+	}
+}
+
+func (r *Run) values() workflow.Values {
+	v := workflow.Values{
+		Workspace: r.Workspace.Path,
+		Inputs:    r.Inputs,
+		Outputs:   map[string]string{},
+		Fields:    map[string]map[string]string{},
+	}
+	for id, s := range r.Steps {
+		if s.Output != "" {
+			v.Outputs[id] = s.Output
+		}
+		if s.Fields != nil {
+			v.Fields[id] = s.Fields
+		}
+	}
+	return v
+}
+
+// Summary is what lists need to know about a run.
+type Summary struct {
+	ID         string        `json:"id"`
+	Title      string        `json:"title"`
+	Workflow   string        `json:"workflow"`
+	WorkflowID string        `json:"workflow_id"`
+	Project    string        `json:"project"` // the repo or project worked on; empty for scratch runs
+	Status     Status        `json:"status"`
+	CreatedAt  time.Time     `json:"created_at"`
+	UpdatedAt  time.Time     `json:"updated_at"`
+	FinishedAt *time.Time    `json:"finished_at,omitempty"`
+	CostUSD    float64       `json:"cost_usd"`
+	Steps      []StepSummary `json:"steps"`
+}
+
+type StepSummary struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	Status Status `json:"status"`
+	Asking bool   `json:"asking,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (r *Run) summary() Summary {
+	s := Summary{
+		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID,
+		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
+	}
+	if r.Workspace.Repo != "" {
+		s.Project = r.Workspace.Repo
+	} else if r.Workspace.Type != "scratch" {
+		s.Project = r.Workspace.Path
+	}
+	for _, d := range r.Workflow.Steps {
+		st := r.Steps[d.ID]
+		for _, a := range st.Attempts {
+			s.CostUSD += a.CostUSD
+		}
+		msg, _, _ := strings.Cut(st.Error, "\n")
+		s.Steps = append(s.Steps, StepSummary{d.ID, d.Name, d.Type, st.Status, st.Question != "", msg})
+	}
+	return s
+}

@@ -1,0 +1,713 @@
+import { CornerDownRight, Play, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Flow } from "../components/Flow";
+import { Markdown } from "../components/Markdown";
+import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
+import { del, type Detail, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
+import * as doc from "../lib/doc";
+import { plural, slug } from "../lib/format";
+import { useLoad, useStore, useTitle } from "../lib/store";
+
+const YamlEditor = lazy(() => import("../components/YamlEditor"));
+
+const starter = `name: New workflow
+description: ""
+workspace: scratch
+
+steps:
+  - id: agent
+    name: First step
+    type: agent
+    prompt: |
+      Describe what the agent should do.
+`;
+
+export function BuilderPage() {
+  const { source, name } = useParams();
+  const passed = useLocation().state as { yaml?: string } | null;
+  const { data, error } = useLoad(async () => {
+    const [detail, sources, settings] = await Promise.all([source ? get<Detail>(`/workflows/${source}/${name}`) : null, get<SourceStatus[]>("/sources"), get<Settings>("/settings")]);
+    return { detail, sources, settings };
+  }, [source, name]);
+  if (error) return <PageFailure>{error}</PageFailure>;
+  if (!data) return null;
+  return <Builder key={data.detail?.id ?? "new"} initial={data.detail?.yaml ?? passed?.yaml ?? starter} fresh={!data.detail} source={source} name={name} sources={data.sources} settings={data.settings} />;
+}
+
+interface BuilderProps {
+  initial: string;
+  fresh: boolean;
+  source?: string;
+  name?: string;
+  sources: SourceStatus[];
+  settings: Settings;
+}
+
+type Panel = "step" | "workflow" | "yaml" | "guide";
+
+function Builder({ initial, fresh, source, name, sources, settings }: BuilderProps) {
+  const { attempt, toast } = useStore();
+  const navigate = useNavigate();
+  const [yaml, setYaml] = useState(initial);
+  const [saved, setSaved] = useState(fresh ? "" : initial);
+  const [history, setHistory] = useState<string[]>([]);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel>("workflow");
+  const [insert, setInsert] = useState<{ after: string | null; x: number; y: number } | null>(null);
+  const [dialog, setDialog] = useState<"save" | "ask" | null>(null);
+
+  // While the YAML is broken, keep drawing the last version that could be read.
+  const lastGood = useRef<Workflow | null>(null);
+  const parsed = useMemo(() => doc.read(yaml), [yaml]);
+  if (parsed) lastGood.current = parsed;
+  const w = lastGood.current;
+  const broken = !parsed;
+  const selected = w?.steps.find((s) => s.id === picked) ?? null;
+  const dirty = yaml !== saved && !(fresh && yaml === starter);
+  useTitle(w?.name || "Workflow");
+
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      post<{ issues: Issue[] }>("/validate", { yaml }).then(
+        (r) => live && setIssues(r.issues),
+        () => {},
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [yaml]);
+
+  // Set just before navigating away on purpose, as dirty is only updated on the next render.
+  const settled = useRef(false);
+  const leave = (to: string, replace = false) => {
+    settled.current = true;
+    navigate(to, { replace });
+  };
+  const leaving = useBlocker(({ currentLocation, nextLocation }) => dirty && !settled.current && currentLocation.pathname !== nextLocation.pathname);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const save = async () => {
+    if (fresh) {
+      setDialog("save");
+      return false;
+    }
+    const ok = await attempt(() => put(`/workflows/${source}/${name}`, { yaml }), "Saved");
+    if (ok) setSaved(yaml);
+    return ok;
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "s" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        if (dirty) save();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
+  /** Structural edits can be undone, as there is no text cursor to undo from. */
+  const restructure = (next: string) => {
+    setHistory((h) => [...h.slice(-30), yaml]);
+    setYaml(next);
+  };
+  const add = (type: StepType, beside = false) => {
+    const r = beside && insert!.after ? doc.insertBeside(yaml, insert!.after, type) : doc.insertAfter(yaml, insert!.after, type);
+    restructure(r.yaml);
+    setPicked(r.id);
+    setPanel("step");
+    setInsert(null);
+  };
+
+  const bad = new Set(issues.map((i) => i.step).filter((s): s is string => !!s));
+  const general = issues.filter((i) => !i.step);
+  const pick = (id: string) => {
+    setPicked(id);
+    if (panel !== "step") setPanel("step");
+  };
+
+  return (
+    <div className="builder">
+      <header className="run-head">
+        <div className="run-title">
+          <h1>{w?.name || "Untitled workflow"}</h1>
+          <p>
+            <span>{fresh ? "Not saved yet" : `${source}/${name}.yaml`}</span>
+            {dirty && !fresh && <span>Unsaved changes</span>}
+            {issues.length > 0 ? <span className="minus">{plural(issues.length, "problem")}</span> : <span className="plus">Ready to run</span>}
+          </p>
+        </div>
+        <div className="actions">
+          {history.length > 0 && (
+            <Button
+              kind="quiet"
+              onClick={() => {
+                setYaml(history.at(-1)!);
+                setHistory(history.slice(0, -1));
+              }}
+            >
+              Undo
+            </Button>
+          )}
+          {!fresh && (
+            <ConfirmButton
+              kind="quiet"
+              icon={Trash2}
+              confirm="Delete this workflow?"
+              aria-label="Delete workflow"
+              onClick={async () => {
+                if (await attempt(() => del(`/workflows/${source}/${name}`), "Workflow deleted")) {
+                  leave("/workflows");
+                }
+              }}
+            />
+          )}
+          <Button icon={Sparkles} onClick={() => setDialog("ask")}>
+            Change with Claude
+          </Button>
+          <Button icon={Save} disabled={!dirty} title="⌘ S" onClick={save}>
+            Save
+          </Button>
+          <Button
+            kind="primary"
+            icon={Play}
+            disabled={issues.length > 0 || fresh}
+            title={fresh ? "Save it first" : undefined}
+            onClick={async () => {
+              if (!dirty || (await save())) leave(`/start/${source}/${name}`);
+            }}
+          >
+            Run
+          </Button>
+        </div>
+      </header>
+
+      <div className="builder-body">
+        <section className="canvas" onClick={(e) => e.target === e.currentTarget && setPanel("workflow")}>
+          {broken && <Failure>The YAML cannot be read, so this picture is out of date. Fix it in the YAML tab.</Failure>}
+          <div className={broken ? "stale" : ""}>
+            <Flow steps={w?.steps ?? []} selected={panel === "step" ? picked : null} onSelect={pick} bad={bad} note={noteFor} onInsert={(after, at) => {
+              const r = at.getBoundingClientRect();
+              setInsert({ after, x: r.left + r.width / 2, y: r.bottom + 6 });
+            }} />
+          </div>
+        </section>
+        <section className="stage">
+          <Tabs<Panel>
+            label="Builder panels"
+            value={panel}
+            onChange={setPanel}
+            tabs={[
+              ["workflow", "Workflow"],
+              ["step", selected ? selected.name : "Step"],
+              ["yaml", "YAML"],
+              ["guide", "Guide"],
+            ]}
+          />
+          {general.length > 0 && panel !== "guide" && <Failure>{general.map((i) => <div key={i.message}>{i.message}</div>)}</Failure>}
+          {panel === "yaml" ? (
+            <div className="yaml-panel">
+              {issues.filter((i) => i.step).map((i) => (
+                <p key={i.step + i.message} className="yaml-issue">
+                  <strong>{i.step}</strong> {i.message}
+                </p>
+              ))}
+              <Suspense fallback={null}>
+                <YamlEditor value={yaml} onChange={setYaml} />
+              </Suspense>
+            </div>
+          ) : panel === "guide" ? (
+            <Guide />
+          ) : broken ? (
+            <p className="muted pad">Fix the YAML to edit settings here.</p>
+          ) : panel === "workflow" ? (
+            <WorkflowForm yaml={yaml} w={w!} settings={settings} onChange={setYaml} />
+          ) : selected ? (
+            <StepForm
+              key={selected.id}
+              yaml={yaml}
+              w={w!}
+              step={selected}
+              settings={settings}
+              issues={issues.filter((i) => i.step === selected.id)}
+              onChange={setYaml}
+              onRename={(id) => {
+                setYaml(doc.rename(yaml, selected.id, id));
+                setPicked(id);
+              }}
+              onRemove={() => {
+                restructure(doc.remove(yaml, selected.id));
+                setPicked(null);
+                setPanel("workflow");
+              }}
+            />
+          ) : (
+            <p className="muted pad">Choose a step on the left, or use a + button to add one.</p>
+          )}
+        </section>
+      </div>
+
+      {insert && (
+        <div className="menu-back" onClick={() => setInsert(null)} onKeyDown={(e) => e.key === "Escape" && setInsert(null)}>
+          <div className="menu" role="menu" style={{ left: Math.max(150, insert.x), top: Math.min(insert.y, window.innerHeight - 290) }} onClick={(e) => e.stopPropagation()}>
+            {(
+              [
+                ["agent", "An agent does a piece of work"],
+                ["handoff", "The run stops for you"],
+                ["shell", "Runs tests or a script"],
+              ] as [StepType, string][]
+            ).map(([t, text], i) => {
+              const Icon = stepIcon[t];
+              return (
+                <button key={t} role="menuitem" autoFocus={i === 0} onClick={() => add(t)}>
+                  <Icon size={16} />
+                  <span>
+                    <strong>{stepNoun[t]}</strong>
+                    {text}
+                  </span>
+                </button>
+              );
+            })}
+            {insert.after && (
+              <button role="menuitem" onClick={() => add("agent", true)}>
+                <CornerDownRight size={16} />
+                <span>
+                  <strong>Parallel agent</strong>
+                  Runs at the same time as “{w?.steps.find((s) => s.id === insert.after)?.name}”
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {dialog === "save" && (
+        <SaveDialog
+          sources={sources}
+          suggested={slug(w?.name ?? "")}
+          onClose={() => setDialog(null)}
+          onSave={async (src, file) => {
+            if (await attempt(() => put(`/workflows/${src}/${file}`, { yaml, create: true }), "Saved")) {
+              leave(`/workflows/${src}/${file}`, true);
+            }
+          }}
+        />
+      )}
+      {dialog === "ask" && (
+        <AskDialog
+          yaml={yaml}
+          onClose={() => setDialog(null)}
+          onDone={(next) => {
+            restructure(next);
+            setDialog(null);
+            toast("Changed. Use Undo to go back.");
+          }}
+        />
+      )}
+      {leaving.state === "blocked" && (
+        <Dialog title="Leave without saving?" onClose={() => leaving.reset()}>
+          <p>Your changes to this workflow will be lost.</p>
+          <footer>
+            <Button kind="danger" onClick={() => leaving.proceed()}>
+              Discard changes
+            </Button>
+            <Button kind="primary" onClick={() => leaving.reset()}>
+              Keep editing
+            </Button>
+          </footer>
+        </Dialog>
+      )}
+    </div>
+  );
+
+  function noteFor(id: string) {
+    const s = w!.steps.find((x) => x.id === id)!;
+    const parts = [stepNoun[s.type] ?? "Unknown type"];
+    if (s.type === "agent" && (s.model || w!.defaults.model)) parts.push(s.model || w!.defaults.model!);
+    if (s.verdict) parts.push("judges");
+    if (s.when) parts.push("conditional");
+    return parts.join(" · ");
+  }
+}
+
+function SaveDialog({ sources, suggested, onSave, onClose }: { sources: SourceStatus[]; suggested: string; onSave: (source: string, name: string) => Promise<void>; onClose: () => void }) {
+  const [source, setSource] = useState(sources[0]?.name ?? "");
+  const [name, setName] = useState(suggested);
+  if (!sources.length) {
+    return (
+      <Dialog title="Save workflow" onClose={onClose}>
+        <p>
+          Workflows are saved to a source, and there are none yet. <Link to="/settings">Add one in Settings</Link>.
+        </p>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog title="Save workflow" onClose={onClose}>
+      {sources.length > 1 && (
+        <Labelled label="Source">
+          <select value={source} onChange={(e) => setSource(e.target.value)}>
+            {sources.map((s) => (
+              <option key={s.name}>{s.name}</option>
+            ))}
+          </select>
+        </Labelled>
+      )}
+      <Labelled label="File name" help={`workflows/${name || "…"}.yaml in ${source}`}>
+        <input autoFocus value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "-"))} spellCheck={false} />
+      </Labelled>
+      <footer>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button kind="primary" disabled={!name} onClick={() => onSave(source, name)}>
+          Save
+        </Button>
+      </footer>
+    </Dialog>
+  );
+}
+
+function AskDialog({ yaml, onDone, onClose }: { yaml: string; onDone: (yaml: string) => void; onClose: () => void }) {
+  const { attempt } = useStore();
+  const [request, setRequest] = useState("");
+  return (
+    <Dialog title="Change this workflow with Claude" onClose={onClose} wide>
+      <Labelled label="What should change?">
+        <AutoTextarea autoFocus rows={4} value={request} onChange={(e) => setRequest(e.target.value)} placeholder="Add a security review that runs alongside the code review, and stop for me if it finds anything serious." />
+      </Labelled>
+      <footer>
+        <span className="muted">You can undo the result.</span>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button kind="primary" icon={Sparkles} disabled={!request.trim()} onClick={() => attempt(() => post<{ yaml: string }>("/draft", { request, current: yaml }).then((r) => onDone(r.yaml)))}>
+          Make the change
+        </Button>
+      </footer>
+    </Dialog>
+  );
+}
+
+function Guide() {
+  const { data } = useLoad(() => get<string>("/authoring"), []);
+  return <div className="scroll pad">{data && <Markdown>{data}</Markdown>}</div>;
+}
+
+interface FormProps {
+  yaml: string;
+  w: Workflow;
+  settings: Settings;
+  onChange: (yaml: string) => void;
+}
+
+function AgentOptions({ value, inherited, settings, set }: { value: Partial<StepDef>; inherited?: Partial<StepDef>; settings: Settings; set: (key: string, v: unknown) => void }) {
+  const base = (v: string | undefined, otherwise: string) => `Default (${v || otherwise})`;
+  const harnesses = Object.keys(settings.config.harnesses ?? {});
+  return (
+    <div className="grid">
+      <Labelled label="Model">
+        <input list="model-names" value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} spellCheck={false} onChange={(e) => set("model", e.target.value.trim())} />
+        <datalist id="model-names">
+          {["haiku", "sonnet", "opus"].map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+      </Labelled>
+      <Labelled label="Effort">
+        <select value={value.effort ?? ""} onChange={(e) => set("effort", e.target.value)}>
+          <option value="">{base(inherited?.effort, "normal")}</option>
+          {["low", "medium", "high", "xhigh", "max"].map((m) => (
+            <option key={m}>{m}</option>
+          ))}
+        </select>
+      </Labelled>
+      <Labelled label="Permissions">
+        <select value={value.permissions ?? ""} onChange={(e) => set("permissions", e.target.value)}>
+          <option value="">{base(inherited?.permissions, "auto")}</option>
+          <option value="read">read: look, do not touch</option>
+          <option value="edit">edit: change files</option>
+          <option value="auto">auto: block risky actions</option>
+          <option value="full">full: no checks</option>
+        </select>
+      </Labelled>
+      {harnesses.length > 0 && (
+        <Labelled label="Harness">
+          <select value={value.harness ?? ""} onChange={(e) => set("harness", e.target.value)}>
+            <option value="">{base(inherited?.harness, settings.config.default_harness)}</option>
+            {["claude", ...harnesses].map((h) => (
+              <option key={h}>{h}</option>
+            ))}
+          </select>
+        </Labelled>
+      )}
+      <Labelled label="Time limit (minutes)">
+        <input type="number" min={1} value={value.timeout_minutes ?? ""} placeholder={String(inherited?.timeout_minutes ?? 60)} onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
+      </Labelled>
+    </div>
+  );
+}
+
+function WorkflowForm({ yaml, w, settings, onChange }: FormProps) {
+  const set = (path: doc.Path, v: unknown) => onChange(doc.set(yaml, path, v));
+  return (
+    <div className="scroll pad form">
+      <Labelled label="Name">
+        <input value={w.name} onChange={(e) => onChange(doc.setExact(yaml, ["name"], e.target.value))} />
+      </Labelled>
+      <Labelled label="Description">
+        <AutoTextarea rows={2} value={w.description} onChange={(e) => onChange(doc.setExact(yaml, ["description"], e.target.value))} />
+      </Labelled>
+      <Labelled label="Where it works">
+        <select value={w.workspace} onChange={(e) => set(["workspace"], e.target.value)}>
+          <option value="new">A new project folder</option>
+          <option value="repo">An existing repo</option>
+          <option value="scratch">A private scratch folder</option>
+        </select>
+      </Labelled>
+      <ListInput label="Tags" value={w.tags ?? []} onChange={(v) => set(["tags"], v)} />
+      <h3 className="section">Inputs</h3>
+      <p className="muted">Asked for when a run starts. Prompts use them as {"{{inputs.id}}"}.</p>
+      <FieldsEditor yaml={yaml} path={["inputs"]} fields={w.inputs ?? []} onChange={onChange} noun="input" />
+      <h3 className="section">Defaults for agent steps</h3>
+      <AgentOptions value={w.defaults} settings={settings} set={(k, v) => set(["defaults", k], v)} />
+    </div>
+  );
+}
+
+function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemove }: FormProps & { step: StepDef; issues: Issue[]; onRename: (id: string) => void; onRemove: () => void }) {
+  const index = w.steps.findIndex((s) => s.id === step.id);
+  const set = (key: string | string[], v: unknown) => onChange(doc.set(yaml, ["steps", index, ...[key].flat()], v));
+  const before = doc.ancestors(w.steps, step.id);
+  const earlierAgents = w.steps.filter((s) => before.has(s.id) && s.type === "agent");
+  // Anything that does not already wait for this step can be waited for.
+  const choices = w.steps.filter((s) => s.id !== step.id && !doc.ancestors(w.steps, s.id).has(step.id));
+  const [id, setId] = useState(step.id);
+  const idOk = /^[a-z][a-z0-9_-]*$/.test(id) && (id === step.id || !w.steps.some((s) => s.id === id));
+  const refs = [...(w.inputs ?? []).map((f) => `inputs.${f.id}`), ...w.steps.filter((s) => before.has(s.id)).flatMap((s) => [...(s.type === "handoff" ? [] : [`steps.${s.id}.output`]), ...(s.fields ?? []).map((f) => `steps.${s.id}.fields.${f.id}`)])];
+  const env = refs.map((r) => {
+    const [kind, a, b, c] = r.toUpperCase().replaceAll("-", "_").split(".");
+    return kind === "INPUTS" ? `"$INPUT_${a}"` : b === "OUTPUT" ? `"$STEP_${a}_OUTPUT"` : `"$STEP_${a}_FIELD_${c}"`;
+  });
+
+  const onFail = (
+    <div className="grid">
+      <Labelled label="If it fails" help="That step fixes it, then everything after it runs again.">
+        <select value={step.on_fail?.retry ?? ""} onChange={(e) => (e.target.value ? set(["on_fail", "retry"], e.target.value) : set("on_fail", ""))}>
+          <option value="">Stop and tell me</option>
+          {earlierAgents.map((s) => (
+            <option key={s.id} value={s.id}>
+              Send back to {s.name}
+            </option>
+          ))}
+        </select>
+      </Labelled>
+      {step.on_fail && (
+        <Labelled label="At most this many times">
+          <input type="number" min={1} value={step.on_fail.max ?? ""} placeholder="3" onChange={(e) => set(["on_fail", "max"], e.target.value ? Number(e.target.value) : "")} />
+        </Labelled>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="scroll pad form">
+      {issues.length > 0 && <Failure>{issues.map((i) => <div key={i.message}>{i.message}</div>)}</Failure>}
+      <div className="grid">
+        <Labelled label="Name">
+          <input value={step.name} onChange={(e) => set("name", e.target.value)} />
+        </Labelled>
+        <Labelled label="Id" help={idOk ? undefined : "Use a unique id of lowercase letters, numbers, - and _"}>
+          <input className="mono" value={id} spellCheck={false} aria-invalid={!idOk} onChange={(e) => setId(e.target.value)} onBlur={() => (idOk ? id !== step.id && onRename(id) : setId(step.id))} />
+        </Labelled>
+      </div>
+
+      {step.type === "agent" && (
+        <>
+          <TemplateText label="Prompt" value={step.prompt ?? ""} refs={refs.map((r) => `{{${r}}}`)} onChange={(v) => set("prompt", v)} />
+          <AgentOptions value={step} inherited={w.defaults} settings={settings} set={set} />
+          <ListInput label="Files it must create" value={step.produces ?? []} onChange={(v) => set("produces", v)} placeholder="docs/plan.md" help="Separate with commas. The next handoff shows them." />
+          {earlierAgents.length > 0 && (
+            <Labelled label="Memory">
+              <select value={step.session ?? ""} onChange={(e) => set("session", e.target.value)}>
+                <option value="">Start fresh, with the previous step's summary</option>
+                {earlierAgents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Remember everything from {s.name}
+                  </option>
+                ))}
+              </select>
+            </Labelled>
+          )}
+          <div className="labelled">
+            <Switch
+              checked={!!step.verdict}
+              onChange={(v) => {
+                const next = doc.set(yaml, ["steps", index, "verdict"], v);
+                onChange(v ? next : doc.set(next, ["steps", index, "on_fail"], ""));
+              }}
+            >
+              This step judges the work and can fail it
+            </Switch>
+          </div>
+          {step.verdict && onFail}
+        </>
+      )}
+      {step.type === "shell" && (
+        <>
+          <TemplateText label="Command" mono value={step.run ?? ""} refs={env} onChange={(v) => set("run", v)} help="Runs with bash. A non-zero exit is a failure." />
+          <Labelled label="Time limit (minutes)">
+            <input type="number" min={1} value={step.timeout_minutes ?? ""} placeholder="60" onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
+          </Labelled>
+          {onFail}
+        </>
+      )}
+      {step.type === "handoff" && (
+        <>
+          <TemplateText label="What to ask" value={step.message ?? ""} refs={refs.map((r) => `{{${r}}}`)} onChange={(v) => set("message", v)} help="Markdown works here." />
+          <Labelled label="“Request changes” goes to">
+            <select value={step.revise ?? ""} onChange={(e) => set("revise", e.target.value)}>
+              <option value="">Nobody: approve only</option>
+              {earlierAgents.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </Labelled>
+          <ListInput label="Files to show" value={step.show ?? []} onChange={(v) => set("show", v)} placeholder="Files made by the steps before it" help="Separate with commas." />
+          <h3 className="section">Form</h3>
+          <p className="muted">Questions to answer when approving. Later prompts use them as {`{{steps.${step.id}.fields.id}}`}.</p>
+          <FieldsEditor yaml={yaml} path={["steps", index, "fields"]} fields={step.fields ?? []} onChange={onChange} noun="question" />
+        </>
+      )}
+
+      <h3 className="section">Order</h3>
+      <div className="labelled">
+        <span className="label">Runs after</span>
+        <div className="chips">
+          {choices.map((s) => (
+            <label key={s.id} className="chip">
+              <input type="checkbox" checked={step.needs.includes(s.id)} onChange={(e) => onChange(doc.setNeeds(yaml, step.id, e.target.checked ? [...step.needs, s.id] : step.needs.filter((n) => n !== s.id)))} />
+              {s.name}
+            </label>
+          ))}
+          {choices.length === 0 && <span className="muted">Every other step comes after this one.</span>}
+        </div>
+        {step.needs.length === 0 && choices.length > 0 && <span className="help">Starts as soon as the run does.</span>}
+      </div>
+      <Labelled label="Only if" help="Leave empty to always run. For example: inputs.pr, or inputs.kind == api">
+        <input className="mono" value={step.when ?? ""} spellCheck={false} onChange={(e) => set("when", e.target.value)} />
+      </Labelled>
+      <footer>
+        <Button kind="quiet" icon={Trash2} onClick={onRemove}>
+          Remove step
+        </Button>
+      </footer>
+    </div>
+  );
+}
+
+/** A text area with buttons that insert references at the cursor. */
+function TemplateText({ label, value, refs, onChange, mono, help }: { label: string; value: string; refs: string[]; onChange: (v: string) => void; mono?: boolean; help?: ReactNode }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const insert = (r: string) => {
+    const t = ref.current!;
+    t.focus();
+    t.setRangeText(r, t.selectionStart, t.selectionEnd, "end");
+    onChange(t.value);
+  };
+  return (
+    <div>
+      <Labelled label={label} help={help}>
+        <textarea ref={ref} className={`auto prompt ${mono ? "mono" : ""}`} rows={mono ? 3 : 7} value={value} spellCheck={!mono} onChange={(e) => onChange(e.target.value)} />
+      </Labelled>
+      {refs.length > 0 && (
+        <div className="refs">
+          <span className="muted">Insert</span>
+          {refs.map((r) => (
+            <button key={r} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(r)}>
+              {r}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Edits a list as comma-separated text, keeping what is typed until it loses focus. */
+function ListInput({ label, value, onChange, placeholder, help }: { label: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; help?: string }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <Labelled label={label} help={help}>
+      <input
+        value={text ?? value.join(", ")}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean));
+        }}
+        onBlur={() => setText(null)}
+      />
+    </Labelled>
+  );
+}
+
+function FieldsEditor({ yaml, path, fields, onChange, noun }: { yaml: string; path: doc.Path; fields: Field[]; onChange: (yaml: string) => void; noun: string }) {
+  const set = (i: number, key: string, v: unknown) => onChange(doc.set(yaml, [...path, i, key], v));
+  return (
+    <div className="fields">
+      {fields.map((f, i) => (
+        <fieldset key={i}>
+          <div className="grid">
+            <Labelled label="Question">
+              <input value={f.label ?? ""} placeholder={doc.humanise(f.id ?? "")} onChange={(e) => set(i, "label", e.target.value)} />
+            </Labelled>
+            <Labelled label="Id">
+              <input className="mono" value={f.id ?? ""} spellCheck={false} onChange={(e) => onChange(doc.setExact(yaml, [...path, i, "id"], e.target.value))} />
+            </Labelled>
+            <Labelled label="Type">
+              <select value={f.type ?? "string"} onChange={(e) => set(i, "type", e.target.value)}>
+                <option value="string">One line</option>
+                <option value="text">Several lines</option>
+                <option value="select">Choose one</option>
+                <option value="boolean">Yes or no</option>
+                <option value="number">Number</option>
+              </select>
+            </Labelled>
+            <Labelled label="Default">
+              <input value={String(f.default ?? "")} onChange={(e) => set(i, "default", e.target.value)} />
+            </Labelled>
+          </div>
+          {f.type === "select" && <ListInput label="Options" value={(f.options ?? []).map(String)} onChange={(v) => set(i, "options", v)} help="Separate with commas." />}
+          <div className="field-foot">
+            <Switch checked={!!f.required} onChange={(v) => set(i, "required", v)}>
+              Required
+            </Switch>
+            <Button kind="quiet" icon={X} onClick={() => onChange(doc.set(yaml, path, fields.filter((_, n) => n !== i)))}>
+              Remove
+            </Button>
+          </div>
+        </fieldset>
+      ))}
+      <Button
+        icon={Plus}
+        onClick={() => {
+          let id = noun;
+          for (let n = 2; fields.some((f) => f.id === id); n++) id = `${noun}-${n}`;
+          onChange(doc.setExact(yaml, [...path, fields.length], { id, label: `New ${noun}` }));
+        }}
+      >
+        Add {noun === "input" ? "an input" : "a question"}
+      </Button>
+    </div>
+  );
+}

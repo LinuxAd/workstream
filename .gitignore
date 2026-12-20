@@ -1,0 +1,6 @@
+/workstream
+/web/node_modules
+/web/dist/*
+!/web/dist/.gitkeep
+.omc/
+.DS_Store

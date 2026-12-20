@@ -1,0 +1,189 @@
+import { FolderGit2, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
+import { type Config, del, get, put, type Settings, type SourceStatus } from "../lib/api";
+import { plural, tilde } from "../lib/format";
+import { useLoad, useStore, useTitle } from "../lib/store";
+import { AddSource } from "./Workflows";
+
+const presets: Record<string, string[]> = {
+  codex: ["codex", "exec", "--sandbox", "workspace-write", "-"],
+  gemini: ["gemini", "--yolo", "-p", "{{prompt}}"],
+  opencode: ["opencode", "run", "{{prompt}}"],
+};
+
+/** Splits a command as a shell would, for simple quoting. */
+export const splitArgs = (s: string) => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((a) => a.replace(/^(["'])(.*)\1$/, "$2"));
+const joinArgs = (a: string[]) => a.map((x) => (/\s/.test(x) || x === "" ? `"${x}"` : x)).join(" ");
+
+function Harnesses({ config, found, save }: { config: Config; found: Record<string, boolean>; save: (c: Partial<Config>) => Promise<boolean> }) {
+  const all = config.harnesses ?? {};
+  const [name, setName] = useState("");
+  const [command, setCommand] = useState("");
+  const { [name]: _, ...others } = all;
+  return (
+    <section className="panel">
+      <h2>Harnesses</h2>
+      <p className="muted">
+        The programs that run agent steps. Claude Code is built in. Any other command can be added: it receives the prompt on standard input, or wherever you write <code>{"{{prompt}}"}</code>, and its standard output becomes the result.
+      </p>
+      <ul className="rows">
+        {["claude", ...Object.keys(all)].map((h) => (
+          <li key={h}>
+            <strong>{h === "claude" ? "Claude Code" : h}</strong>
+            <code>{h === "claude" ? "Built in" : joinArgs(all[h].command)}</code>
+            {found[h] ? <StatusBadge status="succeeded">Installed</StatusBadge> : <StatusBadge status="failed">Not found</StatusBadge>}
+            {h === config.default_harness ? (
+              <span className="muted">Default</span>
+            ) : (
+              <>
+                <Button onClick={() => save({ default_harness: h })}>Make default</Button>
+                {h !== "claude" && (
+                  <ConfirmButton
+                    kind="quiet"
+                    icon={Trash2}
+                    confirm="Remove?"
+                    aria-label={`Remove ${h}`}
+                    onClick={() => {
+                      const { [h]: _gone, ...rest } = all;
+                      return save({ harnesses: rest });
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      <div className="inline-form">
+        <Labelled label="Name">
+          <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} placeholder="codex" />
+        </Labelled>
+        <Labelled label="Command">
+          <input className="mono" value={command} onChange={(e) => setCommand(e.target.value)} spellCheck={false} placeholder={joinArgs(presets.codex)} />
+        </Labelled>
+        <Button
+          icon={Plus}
+          disabled={!name.trim() || !command.trim()}
+          onClick={async () => {
+            if (await save({ harnesses: { ...others, [name.trim()]: { command: splitArgs(command) } } })) {
+              setName("");
+              setCommand("");
+            }
+          }}
+        >
+          Add
+        </Button>
+      </div>
+      <p className="muted">
+        Suggestions:{" "}
+        {Object.entries(presets).map(([n, c]) => (
+          <button
+            key={n}
+            type="button"
+            className="link"
+            onClick={() => {
+              setName(n);
+              setCommand(joinArgs(c));
+            }}
+          >
+            {n}
+          </button>
+        ))}
+        Check the flags against the version you install.
+      </p>
+    </section>
+  );
+}
+
+export function SettingsPage() {
+  const { attempt } = useStore();
+  const settings = useLoad(() => get<Settings>("/settings"), []);
+  const sources = useLoad(() => get<SourceStatus[]>("/sources"), []);
+  const [form, setForm] = useState<Config | null>(null);
+  const [adding, setAdding] = useState(false);
+  useTitle("Settings");
+  useEffect(() => {
+    if (settings.data) setForm(settings.data.config);
+  }, [settings.data]);
+  if (settings.error) return <PageFailure>{settings.error}</PageFailure>;
+  if (!form || !settings.data) return null;
+
+  const saved = settings.data.config;
+  const save = (c: Partial<Config>) => attempt(() => put("/settings", { ...saved, ...c }).then(settings.reload), "Saved");
+  const edit = (c: Partial<Config>) => setForm({ ...form, ...c });
+  const changed = (["projects_dir", "editor", "default_model", "max_parallel"] as const).some((k) => form[k] !== saved[k]);
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <h1>Settings</h1>
+      </header>
+
+      <section className="panel">
+        <h2>Workflow sources</h2>
+        <ul className="rows">
+          {sources.data?.map((s) => (
+            <li key={s.name}>
+              <FolderGit2 size={16} />
+              <strong>{s.name}</strong>
+              <code title={s.dir}>{s.url ?? tilde(s.dir)}</code>
+              {s.error ? <StatusBadge status="failed">Missing</StatusBadge> : <span className="muted">{plural(s.workflows, "workflow")}</span>}
+              <ConfirmButton kind="quiet" icon={Trash2} confirm="Remove? Files are kept" aria-label={`Remove ${s.name}`} onClick={() => attempt(() => del(`/sources/${s.name}`), "Source removed").then(sources.reload)} />
+            </li>
+          ))}
+        </ul>
+        <Button icon={Plus} onClick={() => setAdding(true)}>
+          Add a source
+        </Button>
+      </section>
+
+      <section className="panel">
+        <h2>General</h2>
+        <Labelled label="Projects folder" help="New projects are created here, and repos found here are offered when you start a run.">
+          <input value={form.projects_dir} onChange={(e) => edit({ projects_dir: e.target.value })} spellCheck={false} />
+        </Labelled>
+        <Labelled label="Default model" help="For steps that do not name one. Leave empty to use the harness's own default.">
+          <input value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} list="models" spellCheck={false} />
+          <datalist id="models">
+            <option value="haiku" />
+            <option value="sonnet" />
+            <option value="opus" />
+          </datalist>
+        </Labelled>
+        <Labelled label="Agents at once" help="Extra agents wait for a free place.">
+          <input type="number" min={1} max={16} value={form.max_parallel} onChange={(e) => edit({ max_parallel: Number(e.target.value) })} />
+        </Labelled>
+        <Labelled label="Editor command" help="Used by “Open in editor”.">
+          <input value={form.editor} onChange={(e) => edit({ editor: e.target.value })} spellCheck={false} />
+        </Labelled>
+        <Button kind="primary" disabled={!changed} onClick={() => save(form)}>
+          Save changes
+        </Button>
+        <hr />
+        <Switch checked={saved.notifications} onChange={(v) => save({ notifications: v })}>
+          Notify me when a run needs me, fails or finishes
+        </Switch>
+        <div className="labelled">
+          <Switch checked={saved.claude_hooks} onChange={(v) => save({ claude_hooks: v })}>
+            Run my Claude Code hooks inside steps
+          </Switch>
+          <span className="help">Off by default, because plugins that tell Claude to check with you first can stall unattended steps. CLAUDE.md, skills and permission rules always apply.</span>
+        </div>
+      </section>
+
+      <Harnesses config={saved} found={settings.data.found} save={save} />
+      <p className="muted">Data is kept in {tilde(settings.data.home)}</p>
+
+      {adding && (
+        <AddSource
+          onClose={() => setAdding(false)}
+          onDone={() => {
+            setAdding(false);
+            sources.reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}

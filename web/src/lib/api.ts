@@ -1,0 +1,204 @@
+export type Status = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled";
+export type StepType = "agent" | "shell" | "handoff";
+
+export interface Field {
+  id: string;
+  label: string;
+  help?: string;
+  type: "string" | "text" | "select" | "boolean" | "number";
+  options?: string[];
+  default?: string;
+  placeholder?: string;
+  required?: boolean;
+}
+
+export interface AgentSettings {
+  harness?: string;
+  model?: string;
+  effort?: string;
+  permissions?: string;
+  timeout_minutes?: number;
+  budget_usd?: number;
+}
+
+export interface StepDef extends AgentSettings {
+  id: string;
+  name: string;
+  type: StepType;
+  needs: string[];
+  when?: string;
+  prompt?: string;
+  session?: string;
+  produces?: string[];
+  verdict?: boolean;
+  run?: string;
+  on_fail?: { retry: string; max?: number };
+  message?: string;
+  show?: string[] | null;
+  fields?: Field[];
+  revise?: string;
+}
+
+export interface Workflow {
+  name: string;
+  description: string;
+  tags: string[] | null;
+  inputs: Field[] | null;
+  workspace: "new" | "repo" | "scratch";
+  defaults: AgentSettings;
+  steps: StepDef[];
+}
+
+export interface Issue {
+  step?: string;
+  message: string;
+}
+
+export interface Entry {
+  id: string;
+  source: string;
+  workflow: Workflow | null;
+  issues: Issue[];
+}
+
+export interface Detail extends Entry {
+  yaml: string;
+  path: string;
+}
+
+export interface SourceStatus {
+  name: string;
+  url?: string;
+  path?: string;
+  dir: string;
+  error?: string;
+  git: boolean;
+  remote?: string;
+  branch?: string;
+  ahead: number;
+  behind: number;
+  changed: string[];
+  workflows: number;
+}
+
+export interface Attempt {
+  reason: string;
+  message?: string;
+  prompt?: string;
+  status: Status;
+  output?: string;
+  error?: string;
+  session_id?: string;
+  cost_usd?: number;
+  turns?: number;
+  denials?: string[];
+  started_at: string;
+  finished_at?: string;
+}
+
+export interface StepState {
+  status: Status;
+  output?: string;
+  error?: string;
+  question?: string;
+  fields?: Record<string, string>;
+  loops?: number;
+  attempts: Attempt[];
+}
+
+export interface Run {
+  id: string;
+  title: string;
+  workflow_id: string;
+  workflow: Workflow;
+  inputs: Record<string, string>;
+  workspace: { type: string; path: string; repo?: string; branch?: string };
+  status: Status;
+  created_at: string;
+  finished_at?: string;
+  steps: Record<string, StepState>;
+}
+
+export interface RunSummary {
+  id: string;
+  title: string;
+  workflow: string;
+  workflow_id: string;
+  project: string;
+  status: Status;
+  created_at: string;
+  updated_at: string;
+  finished_at?: string;
+  cost_usd: number;
+  steps: { id: string; name: string; type: StepType; status: Status; asking?: boolean; error?: string }[];
+}
+
+export interface AgentEvent {
+  seq: number;
+  at: string;
+  kind: "text" | "tool" | "tool_result" | "notice" | "error";
+  text?: string;
+  tool?: string;
+  call_id?: string;
+  detail?: string;
+  failed?: boolean;
+}
+
+export interface Update {
+  run_id: string;
+  run?: RunSummary;
+  deleted?: boolean;
+  step?: string;
+  attempt: number;
+  event?: AgentEvent;
+}
+
+export interface Change {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  added: number;
+  deleted: number;
+  binary?: boolean;
+  diff: string;
+}
+
+export interface Config {
+  projects_dir: string;
+  editor: string;
+  default_harness: string;
+  default_model: string;
+  max_parallel: number;
+  notifications: boolean;
+  claude_hooks: boolean;
+  harnesses: Record<string, { command: string[] }> | null;
+}
+
+export interface Settings {
+  config: Config;
+  home: string;
+  found: Record<string, boolean>;
+  projects_path: string;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch("/api" + path, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Workstream is not responding. Check that it is still running in your terminal.");
+  }
+  const data = await res.json().catch(() => ({ error: `Unexpected response (${res.status})` }));
+  if (!res.ok) throw new Error(data.error);
+  return data as T;
+}
+
+export const get = <T>(path: string) => call<T>("GET", path);
+export const post = <T = unknown>(path: string, body: unknown = {}) => call<T>("POST", path, body);
+export const put = <T = unknown>(path: string, body: unknown) => call<T>("PUT", path, body);
+export const del = (path: string) => call("DELETE", path);
+
+export const filePath = (run: string, path: string) => `/runs/${run}/file?path=${encodeURIComponent(path)}`;

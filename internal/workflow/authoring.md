@@ -1,0 +1,108 @@
+# Writing workflows
+
+A workflow is one YAML file in the `workflows/` folder of a source. Its file name is its id.
+
+```yaml
+name: Write a changelog
+description: Summarise recent commits, check the draft with me, then save it.
+tags: [writing]
+
+inputs:
+  - id: since
+    label: Since which tag or commit?
+    type: string          # string | text | select | boolean | number
+    default: HEAD~20
+    required: true
+    help: Anything git understands
+
+workspace: repo           # new | repo | scratch
+
+defaults:                 # used by every agent step unless it says otherwise
+  model: sonnet
+
+steps:
+  - id: draft
+    name: Draft the changelog
+    type: agent
+    prompt: |
+      Summarise the commits since {{inputs.since}} for users, not developers.
+      Write the result to CHANGELOG-draft.md.
+    produces: [CHANGELOG-draft.md]
+
+  - id: approve
+    name: Approve the wording
+    type: handoff
+    message: Edit the draft directly, or send it back with comments.
+    revise: draft
+
+  - id: save
+    type: shell
+    run: mv CHANGELOG-draft.md CHANGELOG.md
+```
+
+## Workspace
+
+| Value | The run works in |
+|---|---|
+| `new` | A new project folder with its own git repo |
+| `repo` | An existing repo, by default in a separate worktree and branch |
+| `scratch` | A private folder, for research and writing |
+
+## Settings for every step
+
+| Setting | Meaning |
+|---|---|
+| `id` | Required. Lowercase letters, numbers, `-` and `_` |
+| `type` | Required. `agent`, `shell` or `handoff` |
+| `name` | Shown in the app |
+| `needs` | List of steps that must finish first. Left out: the step above. `[]`: start straight away. Steps that are ready together run in parallel |
+| `when` | Skip the step unless true: `inputs.pr`, `inputs.kind == api`, `steps.choose.fields.fix != no` |
+
+## Agent steps
+
+| Setting | Meaning |
+|---|---|
+| `prompt` | Required. What to do |
+| `produces` | Files that must exist afterwards. The next handoff shows them |
+| `session` | Continue a copy of an earlier agent step's conversation, rather than starting fresh |
+| `verdict: true` | The agent judges the work and ends with PASS or FAIL |
+| `on_fail` | With a verdict: `{ retry: <earlier agent step>, max: 3 }` |
+| `model` | `haiku`, `sonnet`, `opus`, or a full model name |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` |
+| `permissions` | `read`: look only. `edit`: change files. `auto` (default): routine work goes ahead, risky actions are blocked. `full`: no checks |
+| `harness` | `claude`, or one defined in Settings |
+| `timeout_minutes` | Default 60 |
+| `budget_usd` | Stop when the step has cost this much |
+
+Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
+
+## Shell steps
+
+| Setting | Meaning |
+|---|---|
+| `run` | Required. Runs with `bash -c`. A non-zero exit is a failure |
+| `on_fail` | Send the output back to an agent to fix: `{ retry: build, max: 3 }`. That step and everything after it runs again |
+
+`{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. Ids are upper-cased and `-` becomes `_`.
+
+## Handoffs
+
+| Setting | Meaning |
+|---|---|
+| `message` | What the person should look at or decide |
+| `show` | Files to display. Left out: files produced by the steps it follows. `[]`: lead with the changes instead |
+| `fields` | A form, in the same format as `inputs` |
+| `revise` | The earlier agent step that receives "request changes". Without it the person can only approve |
+
+## References
+
+`{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}` and `{{workspace}}` work in `prompt` and `message`. A step can only refer to steps that run before it.
+
+## What works well
+
+- Put a handoff where a wrong turn would be expensive: after a plan, and before anything leaves the machine. Let checks and reviewers handle the rest.
+- Have agents write plans and specs to files. Files survive between steps and can be edited at a handoff.
+- Follow building with a shell step that runs the tests, with `on_fail` pointing back to the build step.
+- Give reviewers `permissions: read` and a fresh session, so they judge the work and not the reasoning behind it.
+- Tell a reviewer what is worth failing for. Each round starts with a fresh pair of eyes, and without a clear bar it will always find something new.
+- Several agents editing the same files in parallel will clash. Parallel steps suit reading and researching.

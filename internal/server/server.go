@@ -1,0 +1,646 @@
+// Package server exposes Workstream over HTTP to its own frontend.
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/LinuxAd/multi-tasker/internal/config"
+	"github.com/LinuxAd/multi-tasker/internal/engine"
+	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/multi-tasker/internal/library"
+	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/multi-tasker/internal/workspace"
+)
+
+type Server struct {
+	Config  *config.Store
+	Library *library.Library
+	Engine  *engine.Engine
+	Hub     *Hub
+	Dist    fs.FS
+	Port    int
+}
+
+// Hub passes engine updates to connected browsers.
+type Hub struct {
+	mu   sync.Mutex
+	subs map[chan []byte]bool
+}
+
+func NewHub() *Hub { return &Hub{subs: map[chan []byte]bool{}} }
+
+func (h *Hub) Publish(u engine.Update) {
+	b, err := json.Marshal(u)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.subs {
+		select {
+		case c <- b:
+		default:
+			// Too slow to keep up. The browser reconnects and reloads.
+			delete(h.subs, c)
+			close(c)
+		}
+	}
+}
+
+func (h *Hub) subscribe() (chan []byte, func()) {
+	c := make(chan []byte, 2048)
+	h.mu.Lock()
+	h.subs[c] = true
+	h.mu.Unlock()
+	return c, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.subs[c] {
+			delete(h.subs, c)
+			close(c)
+		}
+	}
+}
+
+type handler func(r *http.Request) (any, error)
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	api := func(pattern string, h handler) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+			v, err := h(r)
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				code := http.StatusBadRequest
+				if errors.Is(err, engine.ErrNotFound) || errors.Is(err, library.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+					code = http.StatusNotFound
+				}
+				w.WriteHeader(code)
+				v = map[string]string{"error": err.Error()}
+			} else if v == nil {
+				v = struct{}{}
+			}
+			json.NewEncoder(w).Encode(v)
+		})
+	}
+
+	api("GET /api/runs", func(*http.Request) (any, error) { return s.Engine.List(), nil })
+	api("POST /api/runs", s.startRun)
+	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
+	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
+	api("POST /api/runs/{run}/cancel", func(r *http.Request) (any, error) { return nil, s.Engine.Cancel(r.PathValue("run")) })
+	api("POST /api/runs/{run}/steps/{step}/{action}", s.stepAction)
+	api("GET /api/runs/{run}/steps/{step}/attempts/{n}/events", func(r *http.Request) (any, error) {
+		n, err := strconv.Atoi(r.PathValue("n"))
+		if err != nil {
+			return nil, engine.ErrNotFound
+		}
+		return s.Engine.Events(r.PathValue("run"), r.PathValue("step"), n)
+	})
+	api("GET /api/runs/{run}/changes", s.inWorkspace(func(w workspace.Workspace, _ *http.Request) (any, error) { return w.Changes() }))
+	api("GET /api/runs/{run}/files", s.inWorkspace(func(w workspace.Workspace, _ *http.Request) (any, error) { return w.Files() }))
+	api("GET /api/runs/{run}/file", s.inWorkspace(readFile))
+	api("PUT /api/runs/{run}/file", s.inWorkspace(writeFile))
+	api("POST /api/runs/{run}/open", s.inWorkspace(s.open))
+
+	api("GET /api/workflows", func(*http.Request) (any, error) { return s.Library.List(), nil })
+	api("GET /api/workflows/{source}/{name}", func(r *http.Request) (any, error) {
+		return s.Library.Get(r.PathValue("source"), r.PathValue("name"))
+	})
+	api("PUT /api/workflows/{source}/{name}", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			YAML   string `json:"yaml"`
+			Create bool   `json:"create"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Library.Save(r.PathValue("source"), r.PathValue("name"), in.YAML, in.Create)
+	})
+	api("DELETE /api/workflows/{source}/{name}", func(r *http.Request) (any, error) {
+		return nil, s.Library.Delete(r.PathValue("source"), r.PathValue("name"))
+	})
+	api("POST /api/validate", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			YAML string `json:"yaml"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return check(in.YAML), nil
+	})
+	api("POST /api/draft", s.draft)
+	api("GET /api/authoring", func(*http.Request) (any, error) { return workflow.Authoring, nil })
+
+	api("GET /api/sources", func(*http.Request) (any, error) { return s.Library.Sources(), nil })
+	api("POST /api/sources", func(r *http.Request) (any, error) {
+		in, err := body[config.Source](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Library.Add(in)
+	})
+	api("DELETE /api/sources/{source}", func(r *http.Request) (any, error) { return nil, s.Library.Remove(r.PathValue("source")) })
+	api("POST /api/sources/{source}/sync", func(r *http.Request) (any, error) { return nil, s.Library.Sync(r.PathValue("source")) })
+	api("POST /api/sources/{source}/publish", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			Message string `json:"message"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Library.Publish(r.PathValue("source"), in.Message)
+	})
+	api("POST /api/sources/{source}/push", func(r *http.Request) (any, error) { return nil, s.Library.Push(r.PathValue("source")) })
+
+	api("GET /api/settings", s.settings)
+	api("PUT /api/settings", s.saveSettings)
+	api("GET /api/repos", s.repos)
+	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", http.StatusNotFound) })
+	mux.HandleFunc("/", s.static)
+	return s.guard(mux)
+}
+
+// guard keeps web pages from other sites away from a server that can run
+// commands. The Host check defeats DNS rebinding, the Origin check defeats
+// cross-site requests.
+func (s *Server) guard(next http.Handler) http.Handler {
+	hosts := map[string]bool{}
+	for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
+		hosts[fmt.Sprintf("%s:%d", h, s.Port)] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hosts[r.Host] {
+			http.Error(w, "unknown host", http.StatusForbidden)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || u.Scheme != "http" || !hosts[u.Host] {
+				http.Error(w, "cross-origin requests are not allowed", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) static(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/")
+	if st, err := fs.Stat(s.Dist, p); p != "" && err == nil && !st.IsDir() {
+		if strings.HasPrefix(p, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		http.ServeFileFS(w, r, s.Dist, p)
+		return
+	}
+	b, err := fs.ReadFile(s.Dist, "index.html")
+	if err != nil {
+		http.Error(w, "The frontend has not been built. Run: make build", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write(b)
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	c, done := s.Hub.subscribe()
+	defer done()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	rc := http.NewResponseController(w)
+	fmt.Fprint(w, ": connected\n\n")
+	rc.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case b, ok := <-c:
+			if !ok {
+				return
+			}
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+		}
+		if rc.Flush() != nil {
+			return
+		}
+	}
+}
+
+func body[T any](r *http.Request) (T, error) {
+	var v T
+	if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+		return v, fmt.Errorf("could not read the request: %w", err)
+	}
+	return v, nil
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slug(s string, limit int) string {
+	s = strings.Trim(notSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > limit {
+		s = strings.Trim(s[:limit], "-")
+	}
+	return s
+}
+
+func (s *Server) startRun(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Source  string            `json:"source"`
+		Name    string            `json:"name"`
+		Title   string            `json:"title"`
+		Inputs  map[string]string `json:"inputs"`
+		Project string            `json:"project"` // new: folder name
+		Repo    string            `json:"repo"`    // repo: path
+		InPlace bool              `json:"in_place"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.Library.Get(in.Source, in.Name)
+	if err != nil {
+		return nil, err
+	}
+	if len(d.Issues) > 0 {
+		return nil, fmt.Errorf("This workflow has a problem: %s", d.Issues[0])
+	}
+	inputs, err := workflow.CheckValues(d.Workflow.Inputs, in.Inputs)
+	if err != nil {
+		return nil, err
+	}
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		title = defaultTitle(d.Workflow, inputs)
+	}
+
+	id := engine.NewID()
+	var ws workspace.Workspace
+	switch d.Workflow.Workspace {
+	case workflow.WorkspaceNew:
+		name := slug(in.Project, 80)
+		if name == "" {
+			return nil, errors.New("Name the project")
+		}
+		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), name))
+	case workflow.WorkspaceRepo:
+		if strings.TrimSpace(in.Repo) == "" {
+			return nil, errors.New("Choose a repo to work in")
+		}
+		if in.InPlace {
+			ws, err = workspace.InPlace(config.Expand(in.Repo))
+		} else {
+			ws, err = workspace.Worktree(config.Expand(in.Repo), filepath.Join(s.Config.Home, "worktrees", id),
+				"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
+		}
+	default:
+		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Engine.Start(id, title, d.ID, d.Workflow, inputs, ws); err != nil {
+		return nil, err
+	}
+	return map[string]string{"id": id}, nil
+}
+
+// defaultTitle uses the first written input, which usually says what the run is for.
+func defaultTitle(w *workflow.Workflow, inputs map[string]string) string {
+	for _, f := range w.Inputs {
+		if v := strings.TrimSpace(inputs[f.ID]); v != "" && (f.Type == "text" || f.Type == "string") {
+			v, _, _ = strings.Cut(v, "\n")
+			if r := []rune(v); len(r) > 80 {
+				v = strings.TrimSpace(string(r[:79])) + "…"
+			}
+			return v
+		}
+	}
+	return w.Name
+}
+
+func (s *Server) stepAction(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Text   string            `json:"text"`
+		Fields map[string]string `json:"fields"`
+		Keep   bool              `json:"keep"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	run, step := r.PathValue("run"), r.PathValue("step")
+	switch r.PathValue("action") {
+	case "approve":
+		return nil, s.Engine.Approve(run, step, in.Text, in.Fields)
+	case "revise":
+		return nil, s.Engine.Revise(run, step, in.Text)
+	case "answer":
+		return nil, s.Engine.Answer(run, step, in.Text)
+	case "rerun":
+		return nil, s.Engine.Rerun(run, step, in.Keep, in.Text)
+	case "accept":
+		return nil, s.Engine.Accept(run, step)
+	}
+	return nil, engine.ErrNotFound
+}
+
+func (s *Server) inWorkspace(fn func(workspace.Workspace, *http.Request) (any, error)) handler {
+	return func(r *http.Request) (any, error) {
+		w, err := s.Engine.Workspace(r.PathValue("run"))
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(w.Path); err != nil {
+			return nil, fmt.Errorf("The workspace %s no longer exists", w.Path)
+		}
+		return fn(w, r)
+	}
+}
+
+func readFile(w workspace.Workspace, r *http.Request) (any, error) {
+	b, err := w.ReadFile(r.URL.Query().Get("path"))
+	if err != nil {
+		return nil, err
+	}
+	if strings.ContainsRune(string(b[:min(len(b), 8000)]), 0) {
+		return map[string]any{"binary": true, "content": ""}, nil
+	}
+	return map[string]any{"content": string(b)}, nil
+}
+
+func writeFile(w workspace.Workspace, r *http.Request) (any, error) {
+	in, err := body[struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, w.WriteFile(in.Path, []byte(in.Content))
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+var sessionPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
+	in, err := body[struct {
+		Target  string `json:"target"`
+		Session string `json:"session"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	var cmd *exec.Cmd
+	switch in.Target {
+	case "folder":
+		cmd = exec.Command(opener, w.Path)
+	case "editor":
+		cmd = exec.Command(s.Config.Get().Editor, w.Path)
+	case "terminal":
+		// macOS opens .command files in the user's terminal.
+		line := "exec \"$SHELL\" -l"
+		if in.Session != "" {
+			if !sessionPattern.MatchString(in.Session) {
+				return nil, errors.New("bad session id")
+			}
+			line = "exec claude --resume " + in.Session
+		}
+		p := filepath.Join(s.Config.Home, "open.command")
+		if err := os.WriteFile(p, []byte("#!/bin/bash -l\ncd "+shellQuote(w.Path)+" && "+line+"\n"), 0o700); err != nil {
+			return nil, err
+		}
+		cmd = exec.Command(opener, p)
+	default:
+		return nil, errors.New("unknown target")
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("Could not open it: %s", strings.TrimSpace(string(out)+" "+err.Error()))
+	}
+	return nil, nil
+}
+
+type checked struct {
+	Workflow *workflow.Workflow `json:"workflow"`
+	Issues   []workflow.Issue   `json:"issues"`
+}
+
+func check(src string) checked {
+	w, issues := workflow.Parse([]byte(src))
+	if issues == nil {
+		issues = []workflow.Issue{}
+	}
+	return checked{w, issues}
+}
+
+// draft has an agent write a workflow, or change an existing one.
+func (s *Server) draft(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Request string `json:"request"`
+		Current string `json:"current"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Request) == "" {
+		return nil, errors.New("Describe what the workflow should do")
+	}
+	h, err := s.Harness("")
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "workstream-draft")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+
+	task := "Write a workflow for this request:\n\n" + in.Request
+	if in.Current != "" {
+		task = "Here is an existing workflow:\n\n```yaml\n" + in.Current + "\n```\n\nChange it as follows, leaving everything else alone, comments included:\n\n" + in.Request
+	}
+	req := harness.Request{
+		Dir: dir, Permissions: "read", Model: "sonnet",
+		Prompt: "You write workflows for Workstream, an app that runs coding agents, shell commands and human handoffs as a graph of steps. This is the complete guide to the format:\n\n" +
+			workflow.Authoring + "\n\n---\n\n" + task +
+			"\n\nWrite prompts with enough detail for an agent that knows nothing else. Do not read or write any files. Reply with the complete YAML in one ```yaml block and nothing else.",
+	}
+	for try := 0; ; try++ {
+		res, err := h.Run(r.Context(), req, func(harness.Event) {})
+		if err != nil {
+			return nil, err
+		}
+		src := fenced(res.Output)
+		c := check(src)
+		if len(c.Issues) == 0 || try == 1 {
+			return map[string]any{"yaml": src, "issues": c.Issues}, nil
+		}
+		var list strings.Builder
+		for _, i := range c.Issues {
+			list.WriteString("- " + i.String() + "\n")
+		}
+		fix := "The workflow has these problems:\n\n" + list.String() + "\nReply with the corrected YAML in one ```yaml block and nothing else."
+		if h.Resumes() && res.SessionID != "" {
+			req.SessionID, req.Prompt = res.SessionID, fix
+		} else {
+			req.Prompt += "\n\nYou replied:\n\n" + res.Output + "\n\n" + fix
+		}
+	}
+}
+
+// fenced returns the outermost fenced block, or the whole text without one.
+// Prompts inside a workflow may contain fences of their own, so it runs to
+// the last unindented fence.
+func fenced(s string) string {
+	lines := strings.Split(s, "\n")
+	first, last := -1, -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, "```") {
+			if first < 0 {
+				first = i
+			} else {
+				last = i
+			}
+		}
+	}
+	if first < 0 || last < 0 {
+		return strings.TrimSpace(s) + "\n"
+	}
+	return strings.Join(lines[first+1:last], "\n") + "\n"
+}
+
+// withModel supplies the user's default model to requests that do not name one.
+type withModel struct {
+	harness.Harness
+	model string
+}
+
+func (h withModel) Run(ctx context.Context, req harness.Request, emit func(harness.Event)) (harness.Result, error) {
+	if req.Model == "" {
+		req.Model = h.model
+	}
+	return h.Harness.Run(ctx, req, emit)
+}
+
+// Harness finds a harness by name. An empty name means the default. The
+// default model belongs to the default harness, as others may not know it.
+func (s *Server) Harness(name string) (harness.Harness, error) {
+	c := s.Config.Get()
+	if name == "" {
+		name = c.DefaultHarness
+	}
+	h, err := s.findHarness(c, name)
+	if err == nil && name == c.DefaultHarness {
+		h = withModel{h, c.DefaultModel}
+	}
+	return h, err
+}
+
+func (s *Server) findHarness(c config.Config, name string) (harness.Harness, error) {
+	if name == "claude" {
+		bin, err := findClaude()
+		if err != nil {
+			return nil, err
+		}
+		return harness.Claude{Bin: bin, Hooks: c.ClaudeHooks}, nil
+	}
+	h, ok := c.Harnesses[name]
+	if !ok {
+		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)
+	}
+	return harness.Command{Argv: h.Command}, nil
+}
+
+func findClaude() (string, error) {
+	if p, err := exec.LookPath("claude"); err == nil {
+		return p, nil
+	}
+	home, _ := os.UserHomeDir()
+	p := filepath.Join(home, ".local", "bin", "claude")
+	if _, err := os.Stat(p); err == nil {
+		return p, nil
+	}
+	return "", errors.New("Claude Code is not installed, or is not on the PATH")
+}
+
+func (s *Server) settings(*http.Request) (any, error) {
+	c := s.Config.Get()
+	found := map[string]bool{}
+	_, err := findClaude()
+	found["claude"] = err == nil
+	for name, h := range c.Harnesses {
+		_, err := exec.LookPath(h.Command[0])
+		found[name] = err == nil
+	}
+	return map[string]any{"config": c, "home": s.Config.Home, "found": found, "projects_path": config.Expand(c.ProjectsDir)}, nil
+}
+
+func (s *Server) saveSettings(r *http.Request) (any, error) {
+	in, err := body[config.Config](r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.Config.Update(func(c *config.Config) error {
+		in.Sources = c.Sources // changed only through /api/sources
+		*c = in
+		return nil
+	})
+}
+
+// repos lists the git repositories directly inside the projects folder, most
+// recently used first.
+func (s *Server) repos(*http.Request) (any, error) {
+	dir := config.Expand(s.Config.Get().ProjectsDir)
+	type repo struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+		used time.Time
+	}
+	out := []repo{}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	} else if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if st, err := os.Stat(filepath.Join(p, ".git")); err == nil {
+			used := st.ModTime()
+			if ix, err := os.Stat(filepath.Join(p, ".git", "index")); err == nil {
+				used = ix.ModTime()
+			}
+			out = append(out, repo{e.Name(), p, used})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].used.After(out[j].used) })
+	return out, nil
+}

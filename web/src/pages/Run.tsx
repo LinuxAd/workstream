@@ -1,0 +1,623 @@
+import { ArrowRight, Code2, Copy, FilePen, FolderOpen, Hand, Pencil, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AgentActivity, Terminal, useEvents } from "../components/Activity";
+import { Changes } from "../components/Diff";
+import { Flow } from "../components/Flow";
+import { Markdown } from "../components/Markdown";
+import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, StatusBadge, statusText, stepNoun, Tabs } from "../components/ui";
+import { type Change, del, filePath, get, post, put, type Run, type StepDef, type StepState } from "../lib/api";
+import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
+import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
+
+type View = "step" | "changes" | "files";
+
+export function RunPage() {
+  const { id } = useParams();
+  const { listen } = useStore();
+  const { data: run, error, reload } = useLoad(() => get<Run>(`/runs/${id}`), [id]);
+  useTitle(run?.title ?? "Run");
+  useEffect(() => {
+    let timer = 0;
+    const stop = listen((u) => {
+      if (u === null || (u.run_id === id && u.run)) {
+        clearTimeout(timer);
+        timer = window.setTimeout(reload, 30);
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [id, listen, reload]);
+  if (error && !run) return <Empty title="This run could not be opened">{error}</Empty>;
+  if (!run || run.id !== id) return null;
+  return <RunView key={run.id} run={run} />;
+}
+
+/** The step that deserves attention: one that needs a person, then one that is working, then the last to finish. */
+function focusOf(run: Run): string {
+  const steps = run.workflow.steps;
+  for (const s of ["waiting", "failed", "running"] as const) {
+    const hit = steps.find((d) => run.steps[d.id].status === s);
+    if (hit) return hit.id;
+  }
+  // A finished run is best summed up by its last agent.
+  const last = (agent: boolean) => steps.findLast((d) => run.steps[d.id].attempts.length > 0 && (!agent || d.type === "agent"))?.id;
+  return (run.status === "succeeded" && last(true)) || (last(false) ?? steps[0].id);
+}
+
+function RunView({ run }: { run: Run }) {
+  const { attempt } = useStore();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const view = (params.get("view") as View) ?? "step";
+  const picked = params.get("step");
+  const focus = focusOf(run);
+  const selected = picked && run.steps[picked] ? picked : focus;
+  const now = useClock(run.status === "running");
+  const live = run.status === "running" || run.status === "waiting";
+  const go = (p: Record<string, string>) => setParams(p, { replace: true });
+
+  // Choosing a step pins it, until the run moves on to something new.
+  const lastFocus = useRef(focus);
+  useEffect(() => {
+    if (lastFocus.current !== focus) {
+      lastFocus.current = focus;
+      if (picked) setParams({}, { replace: true });
+    }
+  }, [focus, picked, setParams]);
+
+  const def = run.workflow.steps.find((s) => s.id === selected)!;
+  const state = run.steps[selected];
+  const cost = Object.values(run.steps).reduce((n, s) => n + s.attempts.reduce((m, a) => m + (a.cost_usd ?? 0), 0), 0);
+  const waitingElsewhere = run.workflow.steps.find((s) => run.steps[s.id].status === "waiting" && s.id !== selected);
+  const open = (target: string) => attempt(() => post(`/runs/${run.id}/open`, { target }));
+
+  const note = (id: string) => {
+    const s = run.steps[id];
+    const d = run.workflow.steps.find((x) => x.id === id)!;
+    const a = s.attempts.at(-1);
+    if (s.status === "running" && a) return `${duration(a.started_at, undefined, now)}${s.attempts.length > 1 ? ` · attempt ${s.attempts.length}` : ""}`;
+    if (s.status === "waiting") return s.question ? "Has a question" : "Your turn";
+    if (s.status === "failed" || s.status === "skipped" || s.status === "cancelled") return statusText(s.status);
+    if (s.status === "succeeded" && a?.finished_at && d.type !== "handoff") return duration(a.started_at, a.finished_at);
+    if (s.status === "succeeded") return "Approved";
+    return stepNoun[d.type];
+  };
+
+  return (
+    <div className="run">
+      <header className="run-head">
+        <div className="run-title">
+          <h1 title={run.title}>{run.title}</h1>
+          <p>
+            <StatusBadge status={run.status} />
+            <Link to={`/workflows/${run.workflow_id}`}>{run.workflow.name}</Link>
+            <span>{duration(run.created_at, run.finished_at, now)}</span>
+            {cost > 0 && <span title="What this would cost at API prices. A Claude subscription is not charged per run.">{money(cost)} at API prices</span>}
+            {run.workspace.branch && <code>{run.workspace.branch}</code>}
+          </p>
+        </div>
+        <div className="actions">
+          <Button kind="quiet" icon={FolderOpen} title={`Open ${tilde(run.workspace.path)}`} aria-label="Open folder" onClick={() => open("folder")} />
+          <Button kind="quiet" icon={SquareTerminal} title="Open in terminal" aria-label="Open in terminal" onClick={() => open("terminal")} />
+          <Button kind="quiet" icon={Code2} title="Open in editor" aria-label="Open in editor" onClick={() => open("editor")} />
+          {live ? (
+            <ConfirmButton icon={X} confirm="Stop this run?" onClick={() => attempt(() => post(`/runs/${run.id}/cancel`))}>
+              Cancel
+            </ConfirmButton>
+          ) : (
+            <>
+              <ConfirmButton
+                kind="quiet"
+                icon={Trash2}
+                confirm={run.workspace.type === "new" ? "Delete? The project is kept" : "Delete this run?"}
+                aria-label="Delete run"
+                title="Delete run"
+                onClick={async () => {
+                  if (await attempt(() => del(`/runs/${run.id}`), "Run deleted")) navigate("/");
+                }}
+              />
+              <Button icon={RotateCcw} onClick={() => navigate(`/start/${run.workflow_id}?from=${run.id}`)}>
+                Run again
+              </Button>
+            </>
+          )}
+        </div>
+      </header>
+
+      <div className="run-body">
+        <aside className="rail">
+          <Flow steps={run.workflow.steps} selected={view === "step" ? selected : null} onSelect={(id) => go({ step: id })} status={(id) => run.steps[id].status} note={note} />
+          <Inputs run={run} />
+        </aside>
+        <section className="stage">
+          <Tabs<View>
+            label="Run views"
+            value={view}
+            onChange={(v) => go(v === "step" ? { step: selected } : { view: v, step: selected })}
+            tabs={[
+              ["step", def.name],
+              ["changes", "Changes"],
+              ["files", "Files"],
+            ]}
+          />
+          {waitingElsewhere && (
+            <button className="turn-bar" onClick={() => go({ step: waitingElsewhere.id })}>
+              <Hand size={15} /> Your turn: {waitingElsewhere.name} <ArrowRight size={15} />
+            </button>
+          )}
+          {view === "changes" ? (
+            <div className="scroll pad">
+              <ChangesView run={run} />
+            </div>
+          ) : view === "files" ? (
+            <FilesView run={run} />
+          ) : def.type === "handoff" ? (
+            <HandoffView key={def.id} run={run} def={def} state={state} />
+          ) : (
+            <WorkView key={def.id} run={run} def={def} state={state} now={now} />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Inputs({ run }: { run: Run }) {
+  const shown = (run.workflow.inputs ?? []).filter((f) => run.inputs[f.id]);
+  if (!shown.length) return null;
+  return (
+    <details className="inputs">
+      <summary>Inputs</summary>
+      <dl>
+        {shown.map((f) => (
+          <div key={f.id}>
+            <dt>{f.label}</dt>
+            <dd>{run.inputs[f.id]}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** Agent and command steps. */
+function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: StepState; now: number }) {
+  const count = state.attempts.length;
+  const [pinned, setPinned] = useState<number | null>(null);
+  const index = pinned !== null && pinned < count ? pinned : count - 1;
+  const attempt = state.attempts[index];
+  const latest = index === count - 1;
+  const running = attempt?.status === "running";
+  const [tab, setTab] = useState<"result" | "activity" | "prompt" | null>(null);
+  useEffect(() => setPinned(null), [count]);
+
+  if (!attempt) {
+    return (
+      <div className="scroll pad">
+        <Empty title={state.status === "skipped" ? "This step was skipped" : state.status === "cancelled" ? "Cancelled before it started" : "This step has not started"}>
+          {state.status === "skipped" ? (
+            <p>
+              Its condition was not met: <code>{def.when}</code>
+            </p>
+          ) : (
+            state.status === "pending" && <p>It starts when the steps before it are done.</p>
+          )}
+        </Empty>
+        <h3 className="section">{def.type === "shell" ? "Command" : "Prompt"}</h3>
+        <pre className="source-text">{def.run ?? def.prompt}</pre>
+      </div>
+    );
+  }
+
+  const agent = def.type === "agent";
+  const shown = tab ?? (running || !agent || !attempt.output ? "activity" : "result");
+  return (
+    <div className="work">
+      <div className="work-head">
+        <StatusBadge status={attempt.status} />
+        <span className="muted">
+          {duration(attempt.started_at, attempt.finished_at, now)}
+          {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
+          {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
+        </span>
+        {count > 1 && (
+          <select aria-label="Attempt" value={index} onChange={(e) => setPinned(Number(e.target.value))}>
+            {state.attempts.map((a, i) => (
+              <option key={i} value={i}>
+                Attempt {i + 1}: {{ start: "first go", feedback: "your feedback", answer: "your answer", check: "fixing a failed check", resume: "continued" }[a.reason] ?? a.reason}
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="spacer" />
+        <Tabs
+          label="Step details"
+          value={shown}
+          onChange={setTab}
+          tabs={[...(agent && attempt.output ? [["result", "Result"] as ["result", string]] : []), ["activity", agent ? "Activity" : "Output"], ["prompt", agent ? "Prompt" : "Command"]]}
+        />
+      </div>
+
+      {shown === "result" && (
+        <div className="scroll pad">
+          <Markdown>{attempt.output!}</Markdown>
+          {attempt.denials && <Denials list={attempt.denials} />}
+        </div>
+      )}
+      {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} session={!!attempt.session_id} />}
+      {shown === "prompt" && (
+        <div className="scroll pad">
+          <pre className="source-text">{attempt.prompt}</pre>
+        </div>
+      )}
+
+      {latest && <StepActions run={run} def={def} state={state} session={attempt.session_id} />}
+    </div>
+  );
+}
+
+function Denials({ list }: { list: string[] }) {
+  return (
+    <details className="denials">
+      <summary>{plural(list.length, "action was", "actions were")} blocked by permissions</summary>
+      <ul>
+        {list.map((d, i) => (
+          <li key={i}>
+            <code>{d}</code>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function Log({ run, def, index, running, session }: { run: Run; def: StepDef; index: number; running: boolean; session: boolean }) {
+  const events = useEvents(run.id, def.id, index);
+  if (!events) return <div className="scroll" />;
+  // Only Claude Code reports structured events. Other programs write lines.
+  const lines = def.type === "shell" || (!session && events.some((e) => e.kind === "text"));
+  return lines ? <Terminal events={events} running={running} /> : <AgentActivity events={events} running={running} />;
+}
+
+function StepActions({ run, def, state, session }: { run: Run; def: StepDef; state: StepState; session?: string }) {
+  const { attempt, toast } = useStore();
+  const [text, setText] = useDraft(`${run.id}/${def.id}`);
+  const [open, setOpen] = useState(false);
+  const act = (action: string, body: object = {}) => async () => {
+    if (await attempt(() => post(`/runs/${run.id}/steps/${def.id}/${action}`, body))) {
+      setText("");
+      setOpen(false);
+    }
+  };
+  const agent = def.type === "agent";
+
+  if (state.status === "running") return null;
+  if (state.status === "waiting" && state.question) {
+    return (
+      <div className="decision turn">
+        <h3>
+          <Hand size={16} /> The agent needs an answer
+        </h3>
+        <Markdown>{state.question}</Markdown>
+        <AutoTextarea autoFocus rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Your answer" aria-label="Your answer" onKeyDown={onSubmit(() => text.trim() && act("answer", { text })())} />
+        <footer>
+          <span className="muted">The agent carries on from where it stopped.</span>
+          <span className="spacer" />
+          <Button kind="turn" disabled={!text.trim()} onClick={act("answer", { text })}>
+            Send answer
+          </Button>
+        </footer>
+      </div>
+    );
+  }
+
+  const failed = state.status === "failed";
+  const stopped = failed || state.status === "cancelled";
+  const takeOver = session && (
+    <Button
+      kind="quiet"
+      icon={Copy}
+      title="Copies a command that opens this conversation in your terminal"
+      onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && claude --resume ${session}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
+    >
+      Copy session command
+    </Button>
+  );
+  return (
+    <div className={`decision ${failed ? "bad" : ""}`}>
+      {failed && <Failure>{state.error}</Failure>}
+      {open && agent && (
+        <AutoTextarea
+          autoFocus
+          rows={2}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          aria-label="Instructions for the agent"
+          placeholder={stopped ? "Anything the agent should know? (optional)" : "What should be different?"}
+        />
+      )}
+      <footer>
+        {takeOver}
+        <span className="spacer" />
+        {open && agent ? (
+          <>
+            <Button onClick={() => setOpen(false)}>Back</Button>
+            <Button kind="primary" icon={StepForward} disabled={!stopped && !text.trim()} onClick={act("rerun", { keep: true, text })}>
+              Continue session
+            </Button>
+          </>
+        ) : (
+          <>
+            {failed && (
+              <ConfirmButton confirm="Treat as done and move on?" onClick={act("accept")}>
+                Accept as it is
+              </ConfirmButton>
+            )}
+            <ConfirmButton icon={RotateCcw} confirm="Later steps will run again" onClick={act("rerun", { keep: false })}>
+              {agent ? "Start again" : "Run again"}
+            </ConfirmButton>
+            {agent && (
+              <Button kind={stopped ? "primary" : undefined} icon={StepForward} onClick={() => setOpen(true)}>
+                {stopped ? "Continue" : "Ask for changes"}
+              </Button>
+            )}
+          </>
+        )}
+      </footer>
+    </div>
+  );
+}
+
+const onSubmit = (fn: () => unknown) => (e: React.KeyboardEvent) => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    fn();
+  }
+};
+
+/** The steps whose work a handoff presents, looking through handoffs and skipped steps. */
+function behind(run: Run, def: StepDef): StepDef[] {
+  const out: StepDef[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const d = run.workflow.steps.find((s) => s.id === id)!;
+    if (d.type === "handoff" || run.steps[id].status === "skipped") d.needs.forEach(visit);
+    else out.push(d);
+  };
+  def.needs.forEach(visit);
+  return out;
+}
+
+function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepState }) {
+  const { attempt } = useStore();
+  const [text, setText] = useDraft(`${run.id}/${def.id}`);
+  const [fields, setFields] = useState<Record<string, string>>(state.fields ?? {});
+  const before = useMemo(() => behind(run, def), [run, def]);
+  const files = def.show ?? [...new Set(before.flatMap((s) => s.produces ?? []))];
+  const waiting = state.status === "waiting";
+  const version = run.steps[def.id].attempts.length;
+  const changes = useLoad(() => get<Change[]>(`/runs/${run.id}/changes`), [run.id, version, run.status]);
+
+  const summaries = before.filter((s) => run.steps[s.id].output);
+  const diff: [string, ReactNode][] = changes.data?.length ? [["changes", `Changes (${changes.data.length})`]] : [];
+  // A workflow that shows no files is asking about the changes themselves.
+  const diffFirst = def.show?.length === 0;
+  const tabs: [string, ReactNode][] = [
+    ...(diffFirst ? diff : []),
+    ...files.map((f): [string, ReactNode] => [f, f.split("/").at(-1)]),
+    ...(summaries.length ? [["summary", "Summary"] as [string, ReactNode]] : []),
+    ...(diffFirst ? [] : diff),
+  ];
+  const [tab, setTab] = useState<string | null>(null);
+  const shown = tab && tabs.some(([t]) => t === tab) ? tab : tabs[0]?.[0];
+
+  if (state.status === "pending" || state.status === "cancelled" || state.status === "skipped") {
+    return (
+      <div className="scroll pad">
+        <Empty title={state.status === "pending" ? "You will be asked here" : statusText(state.status)}>{state.status === "pending" && <p>The run stops at this handoff and waits for you.</p>}</Empty>
+        {def.message && <Markdown>{fill(def.message, run)}</Markdown>}
+      </div>
+    );
+  }
+
+  const target = run.workflow.steps.find((s) => s.id === def.revise);
+  const act = (action: "approve" | "revise") => async () => {
+    if (await attempt(() => post(`/runs/${run.id}/steps/${def.id}/${action}`, { text, fields }))) setText("");
+  };
+  const past = state.attempts.filter((a) => a.message);
+  const needed = (def.fields ?? []).find((f) => f.required && !(fields[f.id] ?? f.default ?? "").trim());
+
+  return (
+    <div className="work">
+      <div className="scroll pad handoff">
+        {def.message && (
+          <div className={`ask ${waiting ? "turn" : ""}`}>
+            <Markdown>{fill(def.message, run)}</Markdown>
+          </div>
+        )}
+        {past.length > 0 && (
+          <details className="past" open={!waiting}>
+            <summary>{waiting ? `${plural(past.length, "round")} of feedback so far` : "What you said"}</summary>
+            {past.map((a, i) => (
+              <blockquote key={i}>
+                {a.message}
+                <span className="muted">{a.reason === "revised" ? "Changes requested" : "Approved"}</span>
+              </blockquote>
+            ))}
+          </details>
+        )}
+        {tabs.length > 1 && <Tabs label="What to look at" tabs={tabs} value={shown!} onChange={setTab} />}
+        {shown === "summary" ? (
+          summaries.map((s) => (
+            <div key={s.id} className="summary">
+              {summaries.length > 1 && <h3 className="section">{s.name}</h3>}
+              {s.type === "shell" ? <pre className="source-text">{stripAnsi(run.steps[s.id].output!)}</pre> : <Markdown>{run.steps[s.id].output!}</Markdown>}
+            </div>
+          ))
+        ) : shown === "changes" ? (
+          <Changes changes={changes.data!} />
+        ) : (
+          shown && <Document key={shown + version} run={run.id} path={shown} editable={waiting} />
+        )}
+      </div>
+
+      {waiting ? (
+        <div className="decision turn">
+          {def.fields && <div className="decision-fields"><FieldForm fields={def.fields} values={fields} onChange={(id, v) => setFields((o) => ({ ...o, [id]: v }))} /></div>}
+          <AutoTextarea
+            rows={2}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            aria-label="Your comments"
+            placeholder={target ? "Comments. Needed to request changes, optional when approving" : "Comments for the next step (optional)"}
+            onKeyDown={onSubmit(() => !needed && act("approve")())}
+          />
+          <footer>
+            <span className="muted">{target ? `Changes go back to “${target.name}”` : ""}</span>
+            <span className="spacer" />
+            {target && (
+              <Button icon={Undo2} disabled={!text.trim()} onClick={act("revise")}>
+                Request changes
+              </Button>
+            )}
+            <Button kind="turn" icon={ArrowRight} disabled={!!needed} title={needed ? `${needed.label} is needed` : "⌘ Enter"} onClick={act("approve")}>
+              Approve and continue
+            </Button>
+          </footer>
+        </div>
+      ) : (
+        <div className="decision">
+          <footer>
+            <StatusBadge status="succeeded">Approved</StatusBadge>
+            {def.fields?.map((f) => state.fields?.[f.id] && (
+              <span key={f.id} className="muted">
+                {f.label} <strong>{f.type === "boolean" ? (state.fields[f.id] === "true" ? "Yes" : "No") : state.fields[f.id]}</strong>
+              </span>
+            ))}
+            <span className="spacer" />
+            <ConfirmButton icon={RotateCcw} confirm="Later steps will run again" onClick={() => attempt(() => post(`/runs/${run.id}/steps/${def.id}/rerun`, {}))}>
+              Decide again
+            </ConfirmButton>
+          </footer>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Fills in references in a handoff's message, as the engine does for prompts. */
+function fill(text: string, run: Run): string {
+  return text.replace(/\{\{\s*((?:inputs|steps)\.[A-Za-z0-9_.-]+|workspace)\s*\}\}/g, (_, ref: string) => {
+    const [kind, a, b, c] = ref.split(".");
+    if (kind === "workspace") return run.workspace.path;
+    if (kind === "inputs") return run.inputs[a] ?? "";
+    return (b === "output" ? run.steps[a]?.output : run.steps[a]?.fields?.[c]) ?? "";
+  });
+}
+
+function Document({ run, path, editable }: { run: string; path: string; editable: boolean }) {
+  const { attempt } = useStore();
+  const { data, error, setData } = useLoad(() => get<{ content: string; binary?: boolean }>(filePath(run, path)), [run, path]);
+  const [draft, setDraft] = useState<string | null>(null);
+  if (error) return <Failure>{path} could not be read: {error}</Failure>;
+  if (!data) return null;
+  const markdown = /\.(md|markdown)$/i.test(path);
+  const save = async () => {
+    if (await attempt(() => put(`/runs/${run}/file`, { path, content: draft }), "Saved")) {
+      setData({ content: draft! });
+      setDraft(null);
+    }
+  };
+  return (
+    <div className="document">
+      <header>
+        <code>{path}</code>
+        <span className="spacer" />
+        {draft !== null ? (
+          <>
+            <Button onClick={() => setDraft(null)}>Discard</Button>
+            <Button kind="primary" onClick={save}>
+              Save
+            </Button>
+          </>
+        ) : (
+          editable && !data.binary && (
+            <Button kind="quiet" icon={Pencil} onClick={() => setDraft(data.content)}>
+              Edit
+            </Button>
+          )
+        )}
+      </header>
+      {draft !== null ? (
+        <textarea className="editor" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={`Edit ${path}`} spellCheck={markdown} />
+      ) : data.binary ? (
+        <p className="muted pad">This file is not text.</p>
+      ) : markdown ? (
+        <div className="paper">
+          <Markdown>{data.content}</Markdown>
+        </div>
+      ) : (
+        <pre className="source-text">{data.content}</pre>
+      )}
+    </div>
+  );
+}
+
+function ChangesView({ run }: { run: Run }) {
+  const { data, error, reload } = useLoad(() => get<Change[]>(`/runs/${run.id}/changes`), [run]);
+  if (error) return <Failure>{error}</Failure>;
+  if (!data) return null;
+  if (!data.length) return <Empty title="Nothing has changed yet">Files that this run adds, edits or deletes appear here.</Empty>;
+  return (
+    <>
+      <header className="changes-head">
+        <p>
+          {plural(data.length, "file")} changed since the run started, <span className="plus">+{data.reduce((n, c) => n + c.added, 0)}</span> <span className="minus">−{data.reduce((n, c) => n + c.deleted, 0)}</span>
+        </p>
+        {run.status === "running" && (
+          <Button kind="quiet" onClick={reload}>
+            Refresh
+          </Button>
+        )}
+      </header>
+      <Changes changes={data} />
+    </>
+  );
+}
+
+function FilesView({ run }: { run: Run }) {
+  const { data, error } = useLoad(() => get<{ path: string; size: number }[]>(`/runs/${run.id}/files`), [run]);
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  if (error) return <Failure>{error}</Failure>;
+  if (!data) return null;
+  if (!data.length) return <Empty title="The workspace is empty">Files appear here as agents create them.</Empty>;
+  const found = data.filter((f) => f.path.toLowerCase().includes(query.toLowerCase()));
+  const path = open ?? data.find((f) => /^readme\.md$/i.test(f.path))?.path ?? data[0].path;
+  return (
+    <div className="files">
+      <div className="file-list">
+        <input type="search" placeholder="Find a file" aria-label="Find a file" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <ul>
+          {found.slice(0, 500).map((f) => (
+            <li key={f.path}>
+              <button aria-pressed={f.path === path} onClick={() => setOpen(f.path)} title={f.path}>
+                <FilePen size={13} /> {f.path}
+              </button>
+            </li>
+          ))}
+          {found.length > 500 && <li className="muted pad">Search to see the other {found.length - 500}</li>}
+        </ul>
+      </div>
+      <div className="scroll pad">
+        <Document key={path} run={run.id} path={path} editable />
+      </div>
+    </div>
+  );
+}
+

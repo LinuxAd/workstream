@@ -1,0 +1,243 @@
+# Workstream: project specification
+
+Status: MVP specification, written 2026-12-19 before the build. Decisions marked **(call)** were made without asking Adam; change any of them by saying so.
+
+## 1. Purpose
+
+Workstream is a local web application for building and running agentic workflows. A workflow is a graph of steps run by Claude Code (or another command-line harness), shell commands, and people. The places where work passes from an agent to a person are first-class: they are called **handoffs**.
+
+It exists to make two things cheap:
+
+1. **Repeat a task.** Describe it once in YAML, then run it again with different inputs.
+2. **Grow an idea.** Start with a sentence and finish with a working project, stepping in only at the points where a person's judgement matters.
+
+Workflows live in their own git repository, separate from the app, and are pulled in from there.
+
+### Success criteria
+
+| # | The MVP is done when |
+|---|---|
+| S1 | One command starts the app, and one page shows everything that needs the user |
+| S2 | A workflow can be built and edited visually, or as YAML, without losing comments |
+| S3 | Workflows are loaded from a separate git repo that can be added, synced, edited and pushed from the app |
+| S4 | A run executes real Claude Code sessions, streams what they do, and stops at handoffs |
+| S5 | At a handoff the user can read and edit the work, approve it, or send it back with feedback |
+| S6 | An agent that is truly blocked can ask a question and carry on in the same session |
+| S7 | Automatic check loops work: tests fail, the agent gets the output, it fixes, tests rerun |
+| S8 | Runs survive a server restart |
+| S9 | A shipped "idea to project" workflow turns a sentence into a working project |
+| S10 | Another harness can be added through configuration alone |
+
+### Non-goals for the MVP
+
+Multi-user or remote access, authentication, scheduled or webhook triggers, cloud execution, fan-out over a list generated at run time, and Windows.
+
+### Anti-goals
+
+- Interrupting the user for things an agent could decide.
+- Hiding what an agent did. Every command and file change must be inspectable.
+- Locking work in. Runs are plain files, workflows are plain YAML, and any session can be opened in a terminal.
+
+## 2. Approaches considered
+
+| Approach | For | Against |
+|---|---|---|
+| **A. Go server driving harness CLIs as subprocesses, with an embedded React UI (chosen)** | One binary. Uses the existing Claude login, config and skills. Any CLI can be a harness. Good process control | Depends on CLI output formats |
+| B. Node server on the Claude Agent SDK | Richer in-process control, including live permission prompts | Claude only; other harnesses become second class |
+| C. Terminal app on top of tmux | Very light; real interactive sessions | Poor for building graphs, reading documents and reviewing diffs; scraping terminals is fragile |
+
+Storage is plain files rather than SQLite **(call)**: volumes are tiny, files can be inspected, and no driver is needed.
+
+## 3. Concepts
+
+| Term | Meaning |
+|---|---|
+| Source | A git repo (cloned from a URL) or local directory holding `workflows/*.yaml` |
+| Workflow | One YAML file: inputs, workspace type and steps |
+| Step | A node in the graph. Type `agent`, `shell` or `handoff` |
+| Run | One execution of a workflow. It keeps a copy of the workflow as it was at launch |
+| Attempt | One go at a step. Feedback, answers and check loops create more attempts |
+| Workspace | The directory a run works in |
+| Harness | The program that runs an agent step |
+
+## 4. Workflow format
+
+```yaml
+name: Add a feature
+description: Plan, build, check and review a change to an existing repo.
+tags: [code]
+
+inputs:
+  - id: feature
+    label: What should it do?
+    type: text            # string | text | select | boolean | number
+    required: true
+  - id: check
+    label: Check command
+    default: npm test
+
+workspace: repo           # new | repo | scratch
+
+defaults:                 # any agent step setting
+  model: sonnet
+  permissions: auto
+
+steps:
+  - id: plan
+    name: Plan the change
+    type: agent
+    prompt: |
+      Write docs/plan.md for this feature: {{inputs.feature}}
+    produces: [docs/plan.md]
+
+  - id: approve
+    name: Approve the plan
+    type: handoff
+    message: Is this the right change?
+    revise: plan
+
+  - id: build
+    type: agent
+    session: plan
+    prompt: Implement the plan.
+
+  - id: test
+    type: shell
+    run: eval "$INPUT_CHECK"
+    on_fail: { retry: build, max: 3 }
+```
+
+### Rules
+
+- **Order.** `needs` lists the steps that must finish first. If omitted, a step follows the one above it. `needs: []` starts immediately. Steps whose needs are met run in parallel.
+- **Passing work on.** An agent step automatically receives the final message of each step it directly follows, looking through handoffs and skipped steps. `{{steps.<id>.output}}` reaches further back.
+- **Templates.** `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}`, `{{workspace}}`. An unknown reference is a validation error.
+- **No templates in shell steps.** Values arrive as environment variables (`INPUT_X`, `STEP_X_OUTPUT`, `STEP_X_FIELD_Y`). Splicing agent output into a shell command would be an injection hole.
+- **Conditions.** `when: inputs.pr`, `when: inputs.kind == api` or `!=`. A false condition skips the step, and later steps carry on.
+- **Agent settings.** `harness`, `model`, `effort`, `permissions`, `timeout_minutes` (default 60), `budget_usd`, `session`, `produces`, `verdict`.
+- **`session: <step>`** continues a copy of an earlier step's conversation instead of starting fresh.
+- **`produces`** lists files that must exist afterwards. A missing file fails the step.
+- **`verdict: true`** makes an agent a judge. It must end with `VERDICT: PASS` or `VERDICT: FAIL`.
+- **`on_fail`** sends a failure to an earlier agent step, which resumes with the failure output. Everything after it then reruns. After `max` loops (default 3) the step fails and waits for a person.
+- **Handoffs** take `message`, `show` (files to display; defaults to files produced by the steps it follows), `fields` (a form) and `revise` (the agent step that receives "request changes" feedback).
+
+### Permissions
+
+| Value | Claude Code behaviour |
+|---|---|
+| `read` | Can read and search. Cannot change files |
+| `edit` | File edits allowed. Commands follow the user's own allow rules |
+| `auto` (default) | Claude Code's auto mode: routine work proceeds, risky actions are blocked |
+| `full` | No checks. The UI marks these steps |
+
+Nothing can answer a permission prompt in an unattended step, so anything that would prompt is denied and the denial is shown on the step.
+
+## 5. Run behaviour
+
+Step states: `pending`, `running`, `waiting`, `succeeded`, `failed`, `skipped`, `cancelled`.
+A run is `running` if any step is running, else `waiting` if any step waits for a person, else `failed`, `cancelled` or `succeeded`.
+
+- **Asking a person.** Agents are told to make reasonable decisions and record them. If truly blocked they end with `NEEDS HUMAN: <question>`. The step waits, and the answer resumes the same session.
+- **Request changes.** The `revise` step resumes with the feedback; everything after it resets, and the run returns to the handoff.
+- **Rerun.** Any finished step can be rerun, fresh or with extra instructions in the same session. Later steps reset.
+- **Restart.** When the server stops, running steps are marked interrupted and can be resumed. Waiting handoffs are unaffected.
+- **Cancel.** The whole process group is stopped, so child processes do not linger.
+- **Sleep.** Steps hold a `caffeinate` assertion, so a Mac does not idle to sleep while one is working. Closing the lid still sleeps; the step carries on afterwards.
+- **Harnesses without resumable sessions** are sent the original prompt, their previous output and the new message.
+
+### Workspaces
+
+| Type | Where | Git |
+|---|---|---|
+| `new` | `<projects_dir>/<name>` | A new repository, with no commits |
+| `repo` | Chosen at launch | By default an isolated worktree on branch `workstream/<run>`; can work in place instead |
+| `scratch` | `~/.workstream/runs/<id>/workspace` | Initialised, so changes can be shown |
+
+The Changes view compares the workspace with a snapshot taken when the run started, so work that was already uncommitted is not blamed on the run. Snapshots use a temporary index, so the user's own staging area is never touched. Workstream itself never commits to a project; workflows do that explicitly.
+
+## 6. Architecture
+
+```
+browser (React) ── HTTP + server-sent events ── Go server ──┬─ library   sources, sync, save
+                                                            ├─ workflow  parse, validate, template
+                                                            ├─ engine    schedule, loop, hand off
+                                                            ├─ workspace create, diff, files
+                                                            └─ harness   claude │ any command
+```
+
+Data lives in `~/.workstream` (override with `WORKSTREAM_HOME`):
+
+```
+config.yaml            settings, sources, harnesses
+sources/<name>/        clones of URL sources
+runs/<id>/run.json     run state, written atomically
+runs/<id>/events/<step>.<attempt>.jsonl
+worktrees/<id>/
+```
+
+### Harnesses
+
+Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md`, skills and permission rules still load. There is a setting to turn hooks on.
+
+Anything else is a command in `config.yaml`:
+
+```yaml
+harnesses:
+  codex:
+    command: [codex, exec, --sandbox, workspace-write, "-"]
+```
+
+The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available. Standard output becomes the step's output.
+
+### Security
+
+The server can run commands, so a malicious web page must not be able to reach it. It listens on 127.0.0.1 only, rejects unknown `Host` headers (DNS rebinding) and rejects cross-origin requests. File access is confined to the run's workspace, with symlinks resolved. Workflows can run shell commands, so only add sources you trust.
+
+## 7. User experience
+
+One idea organises the interface: **orange means it is your turn.** Nothing else is orange.
+
+| Screen | Job |
+|---|---|
+| **Runs** | Home. "Needs you" first, then active runs, then history |
+| **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output and prompt; run-wide changes and files |
+| **Workflows** | Library by source, with sync, uncommitted changes, and commit and push |
+| **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
+| **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
+| **Draft with Claude** | Describe a task, get a validated workflow to edit |
+| **Settings** | Projects folder, defaults, sources, harnesses, notifications |
+
+A macOS notification is sent when a run starts waiting, fails or finishes. Light and dark themes follow the system. Fonts are bundled, so the app works offline.
+
+## 8. Workflows repository
+
+A separate repo, `workstream-workflows`, with a README on authoring and these starters:
+
+| Workflow | Shape |
+|---|---|
+| `tour` | One-minute introduction to handoffs, using a small model |
+| `idea-to-project` | Brief, spec, plan, build, check loop, review loop, try it, wrap up |
+| `add-feature` | Plan, approve, build, check, review, approve, commit |
+| `fix-bug` | Reproduce, diagnose, fix, prove, approve, commit |
+| `repo-review` | Three parallel reviewers, merged findings, choose what to fix, fix |
+| `research` | Parallel angles, synthesis, handoff, final report |
+
+`workstream validate <files>` checks workflows from the command line.
+
+## 9. Testing
+
+- Go unit tests: parsing, validation, templates, conditions.
+- Engine tests with a scripted harness: ordering, parallelism, handoff approve and revise, questions, check loops, loop limits, skip, cancel, restart.
+- A fake `claude` executable for the stream parser and arguments.
+- HTTP tests for host and origin checks and path confinement.
+- End to end in a real browser, with real Claude Code runs of `tour` and `idea-to-project`.
+
+## 10. Known limits
+
+- Each open tab holds one streaming connection, and browsers allow six per site. More than five tabs will stall.
+- Agents that edit the same workspace in parallel can overwrite each other.
+- Only Claude Code has been tested with real work. The suggested commands for other harnesses are starting points.
+
+## 11. Later
+
+Fan-out over generated task lists, schedules, live permission prompts in the UI, run comparison, and reusable step fragments.
