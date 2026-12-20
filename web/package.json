@@ -11,7 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/view": "^6.44.3",
     "@codemirror/lang-yaml": "^6.1.4",
     "@codemirror/lint": "^6.9.8",
     "@fontsource-variable/instrument-sans": "^5.3.1",
