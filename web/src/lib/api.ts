@@ -154,6 +154,7 @@ export interface Run {
   finished_at?: string;
   steps: Record<string, StepState>;
   parent_run_id?: string;
+  launch_agent?: AgentChoice;
   agent_override?: AgentChoice;
 }
 

@@ -77,6 +77,8 @@ harnesses:
 
 Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls and costs, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
 
+For workflows with a **for-each** step, Start also offers an optional harness and model override for the run and all its descendants, including steps that pin their own settings. Leave both blank to keep workflow choices. Entering a model alone selects the displayed default harness. An empty model uses the chosen harness's default; command harnesses only receive models through `{{model}}` and may not enforce child permission settings. Starting again from a run restores its launch selection.
+
 When an agent stops, **Continue** lets you choose another harness or model. Choices persist for that step, or optionally for future agent attempts throughout the run, overriding explicit workflow settings without editing the workflow or changing attempts already running. Cross-harness continuation sends the task and recent output (or bounded activity if there is no output) as history, not conversation memory. Sessions are resumed or forked only when owned by the selected harness and still current. Permission rules can differ between harnesses: in particular, another harness may not enforce a step's `read` restriction.
 
 ### Pi

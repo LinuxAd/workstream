@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "./harness";
+import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -17,6 +17,44 @@ const config: Config = {
     other: { command: ["agent", "--model", "{{model}}", "{{prompt}}"] },
   },
 };
+
+describe("continuation agent choices", () => {
+  const defaults = { harness: "claude", model: "sonnet" };
+  const pinned = { harness: "claude", model: "opus" };
+
+  it("does not resurrect a pinned model when the attempt used its harness default", () => {
+    expect(continuationChoice(
+      { harness: "codex" },
+      {},
+      { launch_agent: { harness: "codex" }, workflow: { defaults } },
+      pinned,
+    )).toEqual({ harness: "codex", model: "" });
+  });
+
+  it("uses the launch pair on a cancelled step with no attempts", () => {
+    expect(continuationChoice(
+      undefined,
+      {},
+      { launch_agent: { harness: "codex", model: "o3" }, workflow: { defaults } },
+      pinned,
+    )).toEqual({ harness: "codex", model: "o3" });
+  });
+
+  it("gives step and run continuation overrides precedence over the launch pair", () => {
+    const run = {
+      agent_override: { harness: "other", model: "run-model" },
+      launch_agent: { harness: "codex", model: "launch-model" },
+      workflow: { defaults },
+    };
+    expect(continuationChoice(undefined, {}, run, pinned)).toEqual({ harness: "other", model: "run-model" });
+    expect(continuationChoice(undefined, { agent_override: { harness: "pi" } }, run, pinned)).toEqual({ harness: "pi", model: "" });
+  });
+
+  it("uses workflow settings only without an attempt or override", () => {
+    expect(continuationChoice(undefined, {}, { workflow: { defaults } }, pinned)).toEqual(pinned);
+    expect(continuationChoice(undefined, {}, { workflow: { defaults } }, {})).toEqual(defaults);
+  });
+});
 
 describe("continuation harness choices", () => {
   it("uses Settings availability and retains a historical harness", () => {

@@ -300,15 +300,16 @@ func slug(s string, limit int) string {
 
 func (s *Server) startRun(r *http.Request) (any, error) {
 	in, err := body[struct {
-		Source  string            `json:"source"`
-		Name    string            `json:"name"`
-		Title   string            `json:"title"`
-		Inputs  map[string]string `json:"inputs"`
-		Project string            `json:"project"` // new: folder name
-		Repo    string            `json:"repo"`    // repo: path
-		InPlace bool              `json:"in_place"`
-		Harness string            `json:"harness"` // for steps that do not name one
-		Model   string            `json:"model"`   // for steps that do not name one
+		Source      string              `json:"source"`
+		Name        string              `json:"name"`
+		Title       string              `json:"title"`
+		Inputs      map[string]string   `json:"inputs"`
+		Project     string              `json:"project"` // new: folder name
+		Repo        string              `json:"repo"`    // repo: path
+		InPlace     bool                `json:"in_place"`
+		Harness     string              `json:"harness"` // for steps that do not name one
+		Model       string              `json:"model"`   // for steps that do not name one
+		LaunchAgent *engine.AgentChoice `json:"launch_agent"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -337,6 +338,20 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	}
 	if model != "" {
 		d.Workflow.Defaults.Model = model // this run's copy only
+	}
+	if in.LaunchAgent != nil {
+		in.LaunchAgent.Harness = strings.TrimSpace(in.LaunchAgent.Harness)
+		in.LaunchAgent.Model = strings.TrimSpace(in.LaunchAgent.Model)
+		if in.LaunchAgent.Harness == "" && in.LaunchAgent.Model == "" {
+			in.LaunchAgent = nil
+		} else {
+			if in.LaunchAgent.Harness == "" {
+				in.LaunchAgent.Harness, _ = s.ResolveAgent(d.Workflow.Defaults.Harness, "")
+			}
+			if _, err := s.Harness(in.LaunchAgent.Harness); err != nil {
+				return nil, err
+			}
+		}
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -368,7 +383,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.Start(id, title, d.ID, d.Workflow, inputs, ws); err != nil {
+	if err := s.Engine.Start(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil
@@ -424,7 +439,7 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 	if err != nil {
 		return "", err
 	}
-	if err := s.Engine.StartChild(parent.ID, parentStep, id, title, d.ID, d.Workflow, inputs, ws); err != nil {
+	if err := s.Engine.StartChild(parent.ID, parentStep, id, title, d.ID, d.Workflow, inputs, ws, parent.LaunchAgent); err != nil {
 		return "", err
 	}
 	return id, nil

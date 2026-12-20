@@ -138,6 +138,8 @@ Loop over a list and trigger another workflow for each item.
 
 The step waits for every triggered run to finish (including any handoffs they pause on) and collects a summary as its output. If a triggered workflow uses a `repo` workspace, it gets its own worktree of the parent run's repo. If any triggered run fails, this step fails. Cancelling the parent run cancels active triggered runs. Nesting is limited to 5 levels.
 
+Starting a workflow containing `foreach` offers an optional launch harness/model override for that run and all descendant runs, replacing even explicitly pinned agent settings. A blank model uses the selected harness's default; without an override the workflow settings remain unchanged. Continue choices on a run take precedence over the launch override but do not propagate to its children. Command harnesses may not enforce child permission settings and receive models only via `{{model}}`.
+
 When Herdr is selected, a workflow containing `foreach` is treated as an orchestrator: only its non-orchestrating descendants get spaces with live step output panes.
 
 ## References

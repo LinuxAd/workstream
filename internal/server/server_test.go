@@ -29,16 +29,28 @@ func newServer(t *testing.T) (http.Handler, string) {
 
 func newTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	home := t.TempDir()
-	src := t.TempDir()
-	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
-	os.WriteFile(filepath.Join(src, "workflows", "t.yaml"), []byte(`
+	s := newServerWithWorkflows(t, map[string]string{"t": `
 name: T
 inputs: [{id: what, required: true}]
 steps:
   - {id: make, type: shell, run: 'echo "$INPUT_WHAT" > out.md'}
   - {id: ok, type: handoff, show: [out.md]}
-`), 0o644)
+`})
+	return s, s.Config.Home
+}
+
+func newServerWithWorkflows(t *testing.T, workflows map[string]string) *Server {
+	t.Helper()
+	home := t.TempDir()
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, yaml := range workflows {
+		if err := os.WriteFile(filepath.Join(src, "workflows", name+".yaml"), []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg, err := config.Open(home)
 	if err != nil {
 		t.Fatal(err)
@@ -50,13 +62,19 @@ steps:
 	if err := s.Library.Add(config.Source{Name: "src", Path: src}); err != nil {
 		t.Fatal(err)
 	}
-	s.Engine, err = engine.New(engine.Options{Dir: filepath.Join(home, "runs"), Harness: s.Harness, ResolveAgent: s.ResolveAgent,
-		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}, Telemetry: metrics})
+	openTestEngine(t, s)
+	return s
+}
+
+func openTestEngine(t *testing.T, s *Server) {
+	t.Helper()
+	e, err := engine.New(engine.Options{Dir: filepath.Join(s.Config.Home, "runs"), Harness: s.Harness, ResolveAgent: s.ResolveAgent,
+		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}, Telemetry: s.Telemetry, StartChild: s.StartChild})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Engine.Close)
-	return s, home
+	s.Engine = e
+	t.Cleanup(e.Close)
 }
 
 func do(h http.Handler, method, path, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
@@ -535,12 +553,12 @@ func wantTelemetry(t *testing.T, h http.Handler, starts, counts map[string]uint6
 	}
 }
 
-func waitForRun(t *testing.T, h http.Handler, path string, ready func(engine.Run) bool) {
+func waitForRun(t *testing.T, h http.Handler, path string, ready func(engine.Run) bool) engine.Run {
 	t.Helper()
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		b := testAPI(t, h, "GET", path, nil, 200)
-		if ready(decodeAPI[engine.Run](t, b)) {
-			return
+		if run := decodeAPI[engine.Run](t, b); ready(run) {
+			return run
 		}
 		if time.Now().After(end) {
 			t.Fatalf("run did not reach expected state: %s", b)
@@ -694,4 +712,144 @@ steps:
 	action("check", "accept", map[string]any{}, 200)
 	counts["outcome/root/succeeded"] = 1
 	wantTelemetry(t, h, starts, counts) // accept changes the outcome, not the action counts
+}
+
+const launchChild = `
+name: Child
+steps:
+  - {id: work, type: agent, harness: pinned, model: pinned-model, prompt: do the work}
+`
+
+func commandHarness(name string) config.Harness {
+	return config.Harness{Command: []string{"echo", name + ":{{model}}"}}
+}
+
+func TestLaunchAgentAPI(t *testing.T) {
+	const root = `
+name: Root
+steps:
+  - {id: each, type: foreach, items: '["one"]', workflow: child}
+`
+	s := newServerWithWorkflows(t, map[string]string{
+		"root": root, "with-default": root + "defaults: {harness: workflow}\n", "child": launchChild,
+	})
+	h := s.Handler()
+	cfg := telemetrySettings(t, h)
+	cfg.DefaultHarness, cfg.DefaultModel = "settings", "settings-model"
+	cfg.Harnesses = map[string]config.Harness{}
+	for _, name := range []string{"pinned", "settings", "workflow", "direct", "chosen"} {
+		cfg.Harnesses[name] = commandHarness(name)
+	}
+	testAPI(t, h, "PUT", "/api/settings", cfg, 200)
+	testAPI(t, h, "POST", "/api/runs", json.RawMessage(`{"source":"src","name":"root","launch_agent":{"harness":"missing"}}`), 400)
+	entries, err := os.ReadDir(filepath.Join(s.Config.Home, "runs"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("invalid launch created workspace: %v", entries)
+	}
+
+	for _, tc := range []struct {
+		name, body             string
+		wantLaunch             *engine.AgentChoice
+		wantHarness, wantModel string
+	}{
+		{"omitted", `{"source":"src","name":"root"}`, nil, "pinned", "pinned-model"},
+		{"whitespace only", `{"source":"src","name":"root","launch_agent":{"harness":" ","model":" "}}`, nil, "pinned", "pinned-model"},
+		{"explicit pair", `{"source":"src","name":"root","launch_agent":{"harness":" chosen ","model":" selected "}}`, &engine.AgentChoice{Harness: "chosen", Model: "selected"}, "chosen", "selected"},
+		{"settings default", `{"source":"src","name":"root","launch_agent":{"harness":"","model":" selected "}}`, &engine.AgentChoice{Harness: "settings", Model: "selected"}, "settings", "selected"},
+		{"workflow default", `{"source":"src","name":"with-default","launch_agent":{"model":"selected"}}`, &engine.AgentChoice{Harness: "workflow", Model: "selected"}, "workflow", "selected"},
+		{"direct picker default", `{"source":"src","name":"with-default","harness":"direct","launch_agent":{"model":"selected"}}`, &engine.AgentChoice{Harness: "direct", Model: "selected"}, "direct", "selected"},
+		{"blank model uses settings", `{"source":"src","name":"root","launch_agent":{"harness":"settings","model":" "}}`, &engine.AgentChoice{Harness: "settings"}, "settings", "settings-model"},
+		{"blank model on nondefault", `{"source":"src","name":"root","launch_agent":{"harness":"chosen"}}`, &engine.AgentChoice{Harness: "chosen"}, "chosen", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := startRunPath(t, h, tc.body)
+			run := waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Succeeded })
+			child := launchChildRun(t, h, run)
+			for _, r := range []engine.Run{run, child} {
+				if got := r.LaunchAgent; (got == nil) != (tc.wantLaunch == nil) || got != nil && *got != *tc.wantLaunch {
+					t.Fatalf("%s launch choice = %+v, want %+v", r.ID, got, tc.wantLaunch)
+				}
+				if r.AgentOverride != nil {
+					t.Fatalf("launch wrote a Continue override: %+v", r.AgentOverride)
+				}
+			}
+			wantAgentAttempt(t, child, "work", tc.wantHarness, tc.wantModel)
+		})
+	}
+}
+
+func TestLaunchAgentReloadAndContinue(t *testing.T) {
+	s := newServerWithWorkflows(t, map[string]string{"child": launchChild, "root": `
+name: Root
+steps:
+  - {id: gate, type: handoff}
+  - {id: mark, type: shell, run: touch stop-before-children}
+  - {id: prepare, type: agent, harness: pinned, model: pinned-model, prompt: prepare}
+  - {id: each, type: foreach, items: '["one"]', workflow: child}
+  - {id: finish, type: agent, harness: pinned, model: pinned-model, prompt: finish}
+`})
+	h := s.Handler()
+	cfg := telemetrySettings(t, h)
+	cfg.Harnesses = map[string]config.Harness{
+		"launch":   {Command: []string{"sh", "-c", `test ! -f stop-before-children && echo "launch:$1"`, "sh", "{{model}}"}},
+		"continue": commandHarness("continue"),
+		"pinned":   commandHarness("pinned"),
+	}
+	testAPI(t, h, "PUT", "/api/settings", cfg, 200)
+	path := startRunPath(t, h, `{"source":"src","name":"root","launch_agent":{"harness":"launch","model":"selected"}}`)
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Steps["gate"].Status == engine.Waiting })
+
+	s.Engine.Close()
+	openTestEngine(t, s)
+	h = s.Handler()
+	testAPI(t, h, "POST", path+"/steps/gate/approve", json.RawMessage(`{}`), 200)
+	failed := waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Failed })
+	attempts := failed.Steps["prepare"].Attempts
+	if len(attempts) != 1 || attempts[0].Status != engine.Failed || attempts[0].Harness != "launch" || attempts[0].Model != "selected" {
+		t.Fatalf("prepare after restart: %+v", attempts)
+	}
+
+	testAPI(t, h, "POST", path+"/steps/prepare/rerun", json.RawMessage(`{"keep":true,"harness":"continue","model":"later","all":true}`), 200)
+	run := waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Succeeded })
+	wantAgentAttempt(t, run, "prepare", "continue", "later")
+	wantAgentAttempt(t, run, "finish", "continue", "later")
+	child := launchChildRun(t, h, run)
+	wantAgentAttempt(t, child, "work", "launch", "selected")
+	launch := engine.AgentChoice{Harness: "launch", Model: "selected"}
+	if run.LaunchAgent == nil || *run.LaunchAgent != launch || child.LaunchAgent == nil || *child.LaunchAgent != launch {
+		t.Fatalf("launch choice changed: parent %+v, child %+v", run.LaunchAgent, child.LaunchAgent)
+	}
+	if run.AgentOverride == nil || *run.AgentOverride != (engine.AgentChoice{Harness: "continue", Model: "later"}) || child.AgentOverride != nil {
+		t.Fatalf("Continue override scope: parent %+v, child %+v", run.AgentOverride, child.AgentOverride)
+	}
+}
+
+func startRunPath(t *testing.T, h http.Handler, body string) string {
+	t.Helper()
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/runs", json.RawMessage(body), 200))
+	return "/api/runs/" + started.ID
+}
+
+func launchChildRun(t *testing.T, h http.Handler, parent engine.Run) engine.Run {
+	t.Helper()
+	children := parent.Steps["each"].Children
+	if len(children) != 1 || children[0].Status != engine.Succeeded || children[0].RunID == "" {
+		t.Fatalf("expected one completed child: %+v", children)
+	}
+	return decodeAPI[engine.Run](t, testAPI(t, h, "GET", "/api/runs/"+children[0].RunID, nil, 200))
+}
+
+func wantAgentAttempt(t *testing.T, r engine.Run, step, harnessName, model string) {
+	t.Helper()
+	attempts := r.Steps[step].Attempts
+	if len(attempts) == 0 {
+		t.Fatalf("%s: no attempts for %s", r.ID, step)
+	}
+	a := attempts[len(attempts)-1]
+	if a.Status != engine.Succeeded || a.Harness != harnessName || a.Model != model || a.Output != harnessName+":"+model {
+		t.Fatalf("%s/%s: attempt %+v, want %s/%q and matching command output", r.ID, step, a, harnessName, model)
+	}
 }

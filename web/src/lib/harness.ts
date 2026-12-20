@@ -1,4 +1,4 @@
-import type { AgentEvent, Config } from "./api";
+import type { AgentChoice, AgentEvent, Attempt, Config, Run, StepDef, StepState, Workflow } from "./api";
 
 type HarnessConfig = Partial<Pick<Config, "harnesses" | "default_harness" | "default_model">>;
 
@@ -19,6 +19,24 @@ function hasModelPlaceholder(config: HarnessConfig, name: string): boolean {
 
 /** A command called "pi" in Settings replaces the built-in Pi. */
 export const builtInPi = (config: HarnessConfig, name: string) => name === "pi" && !config.harnesses?.pi;
+
+/** The agent settings a continuation starts with, matching the engine's precedence. */
+export function continuationChoice(
+  current: Pick<Attempt, "harness" | "model"> | undefined,
+  state: Pick<StepState, "agent_override">,
+  run: Pick<Run, "agent_override" | "launch_agent"> & { workflow: Pick<Workflow, "defaults"> },
+  def: Pick<StepDef, "harness" | "model">,
+): Required<AgentChoice> {
+  const override = state.agent_override ?? run.agent_override ?? run.launch_agent;
+  return {
+    harness: current?.harness ?? override?.harness ?? def.harness ?? run.workflow.defaults.harness ?? "",
+    model: current?.harness
+      ? (current.model ?? "")
+      : override
+        ? (override.model ?? "")
+        : (def.model ?? run.workflow.defaults.model ?? ""),
+  };
+}
 
 /** Claude and Pi accept a model directly; other commands need a placeholder. */
 export function commandUsesModel(config: HarnessConfig, name: string): boolean {

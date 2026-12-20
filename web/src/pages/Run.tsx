@@ -10,7 +10,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -372,8 +372,9 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   const { attempt, toast } = useStore();
   const [text, setText] = useDraft(`${run.id}/${def.id}`);
   const [open, setOpen] = useState(false);
-  const [harness, setHarness] = useState(current?.harness ?? def.harness ?? run.agent_override?.harness ?? run.workflow.defaults.harness ?? "");
-  const [model, setModel] = useState(current?.model ?? def.model ?? run.workflow.defaults.model ?? "");
+  const initial = continuationChoice(current, state, run, def);
+  const [harness, setHarness] = useState(initial.harness);
+  const [model, setModel] = useState(initial.model);
   const [all, setAll] = useState(false);
   const settings = useLoad(() => get<Settings>("/settings"), []);
   const act = (action: string, body: object = {}) => async () => {
@@ -384,8 +385,8 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   };
   const agent = def.type === "agent";
   const showForm = () => {
-    setHarness(current?.harness ?? def.harness ?? run.agent_override?.harness ?? run.workflow.defaults.harness ?? "");
-    setModel(current?.model ?? def.model ?? run.workflow.defaults.model ?? "");
+    setHarness(initial.harness);
+    setModel(initial.model);
     setAll(false);
     setOpen(true);
   };
@@ -414,6 +415,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   const stopped = failed || state.status === "cancelled";
   const config = settings.data?.config;
   const selectedHarness = harness || config?.default_harness || "claude";
+  const historicalHarness = current?.harness ?? state.agent_override?.harness ?? run.agent_override?.harness ?? run.launch_agent?.harness;
   const changedHarness = !!current?.harness && selectedHarness !== current.harness;
   const unavailable = settings.data?.found[selectedHarness] === false;
   const session = current?.session_id;
@@ -454,8 +456,8 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
           <div className="decision-fields">
             <Labelled label="Harness" help="The choice is kept for later attempts of this step.">
               <select aria-label="Continuation harness" value={selectedHarness} onChange={(e) => { setHarness(e.target.value); setModel(""); }}>
-                {harnessNames(config ?? {}, current?.harness).map((name) => (
-                  <option key={name} value={name} disabled={settings.data?.found[name] === false && name !== current?.harness}>
+                {harnessNames(config ?? {}, historicalHarness).map((name) => (
+                  <option key={name} value={name} disabled={settings.data?.found[name] === false && name !== historicalHarness}>
                     {harnessLabel(name)}{settings.data?.found[name] === false ? " (not installed)" : ""}
                   </option>
                 ))}

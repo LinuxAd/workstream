@@ -5,7 +5,7 @@ import { Flow } from "../components/Flow";
 import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
 import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
 import { slug, tilde } from "../lib/format";
-import { enforces, harnessLabel, harnessNames, modelHelp } from "../lib/harness";
+import { commandUsesModel, enforces, harnessLabel, harnessNames, modelHelp } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 interface Repo {
@@ -68,6 +68,16 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
     const removed = previousHarness !== "" && previousHarness !== w.defaults.harness && !harnesses.includes(previousHarness);
     return !removed && before !== w.defaults.model ? before : "";
   });
+  const orchestrator = w.steps.some((s) => s.type === "foreach");
+  const [launchHarness, setLaunchHarness] = useState(previous?.launch_agent?.harness ?? "");
+  const [launchModel, setLaunchModel] = useState(previous?.launch_agent?.model ?? "");
+  const defaultLaunchHarness = harness || usual || "claude";
+  const selectedLaunchHarness = launchHarness || defaultLaunchHarness;
+  const launchUsesModel = commandUsesModel(settings.config, selectedLaunchHarness);
+  const effectiveLaunchModel = launchUsesModel ? launchModel.trim() : "";
+  const launchAgent = orchestrator && (launchHarness || effectiveLaunchModel)
+    ? { harness: selectedLaunchHarness, model: effectiveLaunchModel }
+    : undefined;
   const agents = w.steps.filter((s) => s.type === "agent");
   const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
   const unlimited = agents.filter((s) => {
@@ -83,7 +93,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const start = () =>
     attempt(async () => {
       if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model });
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent });
       navigate(`/runs/${id}`);
     });
 
@@ -148,7 +158,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
             <Labelled
               label="Harness"
               tip="The program that runs the agent steps of this run. Add others in Settings"
-              help={cautions.join(" ")}
+              help={launchAgent ? undefined : cautions.join(" ")}
             >
               <select
                 value={harness}
@@ -173,6 +183,25 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
             </Labelled>
           </div>
         )}
+        {orchestrator && <>
+          <Labelled label="Override harness for this run and its children" help="Optional: replaces pinned harnesses and models in this run and all descendant runs. Command harnesses may not enforce step permission settings.">
+            <select value={launchHarness} onChange={(e) => {
+              const next = e.target.value;
+              setLaunchHarness(next);
+              if (!commandUsesModel(settings.config, next || defaultLaunchHarness)) setLaunchModel("");
+            }}>
+              <option value="">No harness override (default: {harnessLabel(defaultLaunchHarness)})</option>
+              {harnessNames(settings.config, previous?.launch_agent?.harness).map((h) => (
+                <option key={h} value={h} disabled={!settings.found[h] && h !== launchHarness}>
+                  {harnessLabel(h)}{settings.found[h] ? "" : " (not installed)"}
+                </option>
+              ))}
+            </select>
+          </Labelled>
+          {launchUsesModel && <Labelled label="Override model" help={modelHelp(settings.config, selectedLaunchHarness) + (!launchHarness ? " Entering a model also selects the displayed default harness." : "")}>
+            <input value={launchModel} onChange={(e) => setLaunchModel(e.target.value)} placeholder="Use harness default" spellCheck={false} />
+          </Labelled>}
+        </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
 
         <footer className="start-foot">

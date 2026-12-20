@@ -34,6 +34,8 @@ type Run struct {
 	Steps       map[string]*Step    `json:"steps"`
 	ParentRunID string              `json:"parent_run_id,omitempty"`
 	ParentStep  string              `json:"parent_step,omitempty"`
+	// LaunchAgent applies to this run and its descendants, below Continue choices.
+	LaunchAgent *AgentChoice `json:"launch_agent,omitempty"`
 	// AgentOverride applies to future agent attempts in this run. It never
 	// changes the source workflow or an attempt that has already started.
 	AgentOverride *AgentChoice `json:"agent_override,omitempty"`

@@ -148,21 +148,33 @@ func NewID() string {
 
 // Start begins a run. The workflow must have passed validation and the
 // inputs must have passed workflow.CheckValues.
-func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
-	return e.start("", "", id, title, workflowID, w, inputs, ws)
+func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch ...*AgentChoice) error {
+	var choice *AgentChoice
+	if len(launch) > 0 {
+		choice = launch[0]
+	}
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice)
 }
 
 // StartChild begins a run triggered by a foreach step in a parent run.
-func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
-	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws)
+func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch ...*AgentChoice) error {
+	var choice *AgentChoice
+	if len(launch) > 0 {
+		choice = launch[0]
+	}
+	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice)
 }
 
-func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
+func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice) error {
+	if launch != nil {
+		choice := *launch
+		launch = &choice
+	}
 	now := time.Now()
 	r := &Run{
 		ID: id, Title: title, WorkflowID: workflowID, Workflow: w, Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
-		ParentRunID: parentID, ParentStep: parentStep,
+		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch,
 	}
 	for _, s := range w.Steps {
 		r.Steps[s.ID] = &Step{Status: Pending, Attempts: []Attempt{}}
@@ -434,6 +446,7 @@ func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Co
 		Inputs:      r.Inputs,
 		Workspace:   r.Workspace,
 		ParentRunID: r.ParentRunID,
+		LaunchAgent: r.LaunchAgent,
 	}
 
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
@@ -626,7 +639,10 @@ func (e *Engine) resolveAgent(name, model string) (string, string) {
 
 func (e *Engine) agentSettings(r *Run, def *workflow.Step, s *Step) workflow.AgentSettings {
 	settings := r.Workflow.Settings(def)
-	choice := r.AgentOverride
+	choice := r.LaunchAgent
+	if r.AgentOverride != nil {
+		choice = r.AgentOverride
+	}
 	if s.AgentOverride != nil {
 		choice = s.AgentOverride
 	}

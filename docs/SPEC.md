@@ -139,6 +139,8 @@ Nothing can answer a permission prompt in an unattended step, so anything that w
 
 ## 5. Run behaviour
 
+Workflows containing a `foreach` step offer an optional launch harness/model override on Start. It replaces even pinned agent settings in the run and all descendants, is persisted separately from Continue, and is prefilled when starting from that run. Selecting a harness with a blank model uses the chosen harness's Settings/default model; a model without a selected harness selects the displayed default harness. With neither, workflow behavior is unchanged. Command harnesses receive a model only through `{{model}}` and may not enforce child permissions. Step-scoped Continue takes precedence over run-scoped Continue, then launch override, then workflow and Settings defaults. The `POST /runs` API accepts this pair as `launch_agent` and validates its harness before creating a workspace.
+
 Step states: `pending`, `running`, `waiting`, `succeeded`, `failed`, `skipped`, `cancelled`.
 A run is `running` if any step is running, else `waiting` if any step waits for a person, else `failed`, `cancelled` or `succeeded`.
 
