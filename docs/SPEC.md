@@ -189,6 +189,8 @@ harnesses:
 
 The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available. Standard output becomes the step's output.
 
+**Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. A step that names its harness presumably needs it, so the choice at the start does not override it **(call)**. The choice is saved in the run's own copy of the workflow.
+
 #### Pi
 
 Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the final answer comes back on stdout, and a model error exits non-zero, which fails the step. It is a suggestion in Settings, with no code of its own.
@@ -198,6 +200,12 @@ Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the fi
 - **`permissions` is not enforced.** Pi has no permission modes, so a `read` step can still write. Keep review steps on Claude Code where that matters.
 
 A built-in Pi harness is the next step if those limits get in the way. `pi --mode json` reports tool calls, cost and a session id; `--session` and `--fork` resume and copy; `--tools read,grep,find,ls` gives a true read-only step. Two things to handle: in JSON mode a model error still exits 0, so the last message's `stopReason` must be checked, and model names would need mapping per provider.
+
+### Terminals
+
+`terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code session.
+
+Herdr is the desktop app, driven through `herdr-app do`. The window is opened or raised first, as it has to be running to answer. Each run has one space, found again by its folder, so nothing needs to be stored and a space the user closes is simply made again. A session opens as a tab. Steps themselves still run as Workstream's own child processes, not inside Herdr.
 
 ### Security
 
@@ -216,6 +224,8 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with Claude** | Describe a task, get a validated workflow to edit |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications |
+
+Controls explain themselves on hover, or on keyboard focus: what a button does, and why it is disabled. Anything needed to make a choice is written on the page instead.
 
 A macOS notification is sent when a run starts waiting, fails or finishes. Light and dark themes follow the system. Fonts are bundled, so the app works offline.
 

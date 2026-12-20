@@ -64,7 +64,7 @@ export function RunsPage() {
     <div className="page">
       <header className="page-head">
         <h1>Runs</h1>
-        <Button kind="primary" icon={Plus} onClick={() => navigate("/workflows")}>
+        <Button kind="primary" icon={Plus} tip="Choose a workflow to run" onClick={() => navigate("/workflows")}>
           Start a run
         </Button>
       </header>

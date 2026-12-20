@@ -38,13 +38,14 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
               <span className="muted">Default</span>
             ) : (
               <>
-                <Button onClick={() => save({ default_harness: h })}>Make default</Button>
+                <Button tip="Use it for every agent step that does not name a harness. You can still choose another when you start a run" onClick={() => save({ default_harness: h })}>Make default</Button>
                 {h !== "claude" && (
                   <ConfirmButton
                     kind="quiet"
                     icon={Trash2}
                     confirm="Remove?"
                     aria-label={`Remove ${h}`}
+                    tip={`Remove ${h} from Workstream. The program itself is not touched`}
                     onClick={() => {
                       const { [h]: _gone, ...rest } = all;
                       return save({ harnesses: rest });
@@ -57,10 +58,10 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
         ))}
       </ul>
       <div className="inline-form">
-        <Labelled label="Name">
+        <Labelled label="Name" tip="What to call it in workflows and when starting a run">
           <input value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} placeholder="codex" />
         </Labelled>
-        <Labelled label="Command">
+        <Labelled label="Command" tip="The program and its arguments. {{prompt}} and {{model}} are filled in">
           <input className="mono" value={command} onChange={(e) => setCommand(e.target.value)} spellCheck={false} placeholder={joinArgs(presets.codex)} />
         </Labelled>
         <Button
@@ -130,11 +131,11 @@ export function SettingsPage() {
               <strong>{s.name}</strong>
               <code title={s.dir}>{s.url ?? tilde(s.dir)}</code>
               {s.error ? <StatusBadge status="failed">Missing</StatusBadge> : <span className="muted">{plural(s.workflows, "workflow")}</span>}
-              <ConfirmButton kind="quiet" icon={Trash2} confirm="Remove? Files are kept" aria-label={`Remove ${s.name}`} onClick={() => attempt(() => del(`/sources/${s.name}`), "Source removed").then(sources.reload)} />
+              <ConfirmButton kind="quiet" icon={Trash2} confirm="Remove? Files are kept" aria-label={`Remove ${s.name}`} tip="Stop showing its workflows. Files are kept" onClick={() => attempt(() => del(`/sources/${s.name}`), "Source removed").then(sources.reload)} />
             </li>
           ))}
         </ul>
-        <Button icon={Plus} onClick={() => setAdding(true)}>
+        <Button icon={Plus} tip="Add a git repo or folder of workflows" onClick={() => setAdding(true)}>
           Add a source
         </Button>
       </section>
@@ -158,11 +159,19 @@ export function SettingsPage() {
         <Labelled label="Editor command" help="Used by “Open in editor”.">
           <input value={form.editor} onChange={(e) => edit({ editor: e.target.value })} spellCheck={false} />
         </Labelled>
-        <Button kind="primary" disabled={!changed} onClick={() => save(form)}>
+        <Button kind="primary" tip={changed ? undefined : "There is nothing to save"} disabled={!changed} onClick={() => save(form)}>
           Save changes
         </Button>
         <hr />
-        <Switch checked={saved.notifications} onChange={(v) => save({ notifications: v })}>
+        <Labelled label="Terminal" help={saved.terminal === "herdr" ? "Each run gets a space in Herdr, and taking over an agent opens a tab in it." : "Used by “Open in terminal” and “Take over in terminal”. Opens whichever app your Mac uses for .command files."}>
+          <select value={saved.terminal} onChange={(e) => save({ terminal: e.target.value as Config["terminal"] })}>
+            <option value="system">Your Mac's default</option>
+            <option value="herdr" disabled={!settings.data.herdr}>
+              Herdr{settings.data.herdr ? "" : " (not installed)"}
+            </option>
+          </select>
+        </Labelled>
+        <Switch tip="Uses macOS notifications" checked={saved.notifications} onChange={(v) => save({ notifications: v })}>
           Notify me when a run needs me, fails or finishes
         </Switch>
         <div className="labelled">

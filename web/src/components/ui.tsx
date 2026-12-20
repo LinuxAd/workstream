@@ -1,6 +1,7 @@
 import { Ban, Check, CircleDashed, Hand, LoaderCircle, type LucideIcon, MinusCircle, Sparkles, SquareTerminal, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Field, Status, StepType } from "../lib/api";
+import { tip as tipProps } from "./Tips";
 
 export const stepIcon: Record<StepType, LucideIcon> = { agent: Sparkles, shell: SquareTerminal, handoff: Hand };
 export const stepNoun: Record<StepType, string> = { agent: "Agent", shell: "Command", handoff: "Handoff" };
@@ -34,11 +35,13 @@ export function StatusBadge({ status, children }: { status: Status; children?: R
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   kind?: "primary" | "turn" | "quiet" | "danger";
   icon?: LucideIcon;
+  /** Help shown on hover. */
+  tip?: string;
   /** An async handler shows a spinner and blocks a second click until it settles. */
   onClick?: (e: React.MouseEvent<HTMLButtonElement>) => unknown;
 }
 
-export function Button({ kind, icon: Icon, children, onClick, className = "", disabled, ...rest }: ButtonProps) {
+export function Button({ kind, icon: Icon, children, onClick, className = "", disabled, tip, ...rest }: ButtonProps) {
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -53,7 +56,7 @@ export function Button({ kind, icon: Icon, children, onClick, className = "", di
     }
   };
   return (
-    <button type="button" {...rest} className={`button ${kind ?? ""} ${children ? "" : "icon-only"} ${className}`} disabled={disabled || busy} aria-busy={busy} onClick={click}>
+    <button type="button" {...tipProps(tip)} {...rest} className={`button ${kind ?? ""} ${children ? "" : "icon-only"} ${className}`} disabled={disabled || busy} aria-busy={busy} onClick={click}>
       {busy ? <LoaderCircle size={15} className="spin" /> : Icon && <Icon size={15} />}
       {children}
     </button>
@@ -137,11 +140,11 @@ export function PageFailure({ children }: { children: ReactNode }) {
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, ReactNode][]; value: T; onChange: (v: T) => void; label: string }) {
+export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, ReactNode, string?][]; value: T; onChange: (v: T) => void; label: string }) {
   return (
     <div className="tabs" role="tablist" aria-label={label}>
-      {tabs.map(([id, text]) => (
-        <button key={id} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}>
+      {tabs.map(([id, text, tip]) => (
+        <button key={id} {...tipProps(tip)} type="button" role="tab" aria-selected={id === value} onClick={() => onChange(id)}>
           {text}
         </button>
       ))}
@@ -149,19 +152,19 @@ export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs:
   );
 }
 
-export function Switch({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+export function Switch({ checked, onChange, children, tip }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; tip?: string }) {
   return (
-    <label className="switch">
+    <label className="switch" {...tipProps(tip)}>
       <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       <span>{children}</span>
     </label>
   );
 }
 
-/** A labelled control. */
-export function Labelled({ label, help, required, children }: { label: string; help?: ReactNode; required?: boolean; children: ReactNode }) {
+/** A labelled control. Use help for what everyone should read, and tip for the rest. */
+export function Labelled({ label, help, tip, required, children }: { label: string; help?: ReactNode; tip?: string; required?: boolean; children: ReactNode }) {
   return (
-    <label className="labelled">
+    <label className="labelled" {...tipProps(tip)}>
       <span className="label">
         {label}
         {required && <span className="required"> (required)</span>}

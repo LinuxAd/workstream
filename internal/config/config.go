@@ -16,6 +16,7 @@ import (
 type Config struct {
 	ProjectsDir    string             `yaml:"projects_dir" json:"projects_dir"`
 	Editor         string             `yaml:"editor" json:"editor"`
+	Terminal       string             `yaml:"terminal" json:"terminal"`
 	DefaultHarness string             `yaml:"default_harness" json:"default_harness"`
 	DefaultModel   string             `yaml:"default_model" json:"default_model"`
 	MaxParallel    int                `yaml:"max_parallel" json:"max_parallel"`
@@ -24,6 +25,11 @@ type Config struct {
 	Sources        []Source           `yaml:"sources" json:"sources"`
 	Harnesses      map[string]Harness `yaml:"harnesses" json:"harnesses"`
 }
+
+const (
+	TerminalSystem = "system" // whatever macOS opens .command files with
+	TerminalHerdr  = "herdr"
+)
 
 // Source is a place workflows come from. Exactly one of URL and Path is set.
 type Source struct {
@@ -45,7 +51,7 @@ type Store struct {
 
 func Open(home string) (*Store, error) {
 	s := &Store{Home: home, c: Config{
-		ProjectsDir: defaultProjects(), Editor: "code", DefaultHarness: "claude", MaxParallel: 4, Notifications: true,
+		ProjectsDir: defaultProjects(), Editor: "code", Terminal: TerminalSystem, DefaultHarness: "claude", MaxParallel: 4, Notifications: true,
 	}}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
@@ -110,6 +116,9 @@ func (c Config) check() error {
 	}
 	if strings.TrimSpace(c.ProjectsDir) == "" {
 		return errors.New("Choose a projects folder")
+	}
+	if c.Terminal != TerminalSystem && c.Terminal != TerminalHerdr {
+		return fmt.Errorf("There is no support for the terminal %q", c.Terminal)
 	}
 	for name, h := range c.Harnesses {
 		if name == "claude" {

@@ -278,6 +278,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		Project string            `json:"project"` // new: folder name
 		Repo    string            `json:"repo"`    // repo: path
 		InPlace bool              `json:"in_place"`
+		Harness string            `json:"harness"` // for steps that do not name one
 	}](r)
 	if err != nil {
 		return nil, err
@@ -292,6 +293,12 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	inputs, err := workflow.CheckValues(d.Workflow.Inputs, in.Inputs)
 	if err != nil {
 		return nil, err
+	}
+	if in.Harness != "" {
+		if _, err := s.Harness(in.Harness); err != nil {
+			return nil, err
+		}
+		d.Workflow.Defaults.Harness = in.Harness // this run's copy only
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -415,37 +422,39 @@ func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	opener := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		opener = "open"
-	}
-	var cmd *exec.Cmd
 	switch in.Target {
 	case "folder":
-		cmd = exec.Command(opener, w.Path)
+		return nil, run(exec.Command(opener(), w.Path))
 	case "editor":
-		cmd = exec.Command(s.Config.Get().Editor, w.Path)
+		return nil, run(exec.Command(s.Config.Get().Editor, w.Path))
 	case "terminal":
-		// macOS opens .command files in the user's terminal.
-		line := "exec \"$SHELL\" -l"
+		tab := "shell"
+		var argv []string
 		if in.Session != "" {
 			if !sessionPattern.MatchString(in.Session) {
 				return nil, errors.New("bad session id")
 			}
-			line = "exec claude --resume " + in.Session
+			tab, argv = "session", []string{"claude", "--resume", in.Session}
 		}
-		p := filepath.Join(s.Config.Home, "open.command")
-		if err := os.WriteFile(p, []byte("#!/bin/bash -l\ncd "+shellQuote(w.Path)+" && "+line+"\n"), 0o700); err != nil {
-			return nil, err
+		if s.Config.Get().Terminal != config.TerminalHerdr {
+			return nil, s.openTerminal(w.Path, argv)
 		}
-		cmd = exec.Command(opener, p)
-	default:
-		return nil, errors.New("unknown target")
+		title := ""
+		for _, sum := range s.Engine.List() {
+			if sum.ID == r.PathValue("run") {
+				title = sum.Title
+			}
+		}
+		return nil, openHerdr(w.Path, title, tab, argv)
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("Could not open it: %s", strings.TrimSpace(string(out)+" "+err.Error()))
+	return nil, errors.New("unknown target")
+}
+
+func opener() string {
+	if runtime.GOOS == "darwin" {
+		return "open"
 	}
-	return nil, nil
+	return "xdg-open"
 }
 
 type checked struct {
@@ -580,15 +589,20 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 }
 
 func findClaude() (string, error) {
-	if p, err := exec.LookPath("claude"); err == nil {
+	return find("claude", "Claude Code is not installed, or is not on the PATH")
+}
+
+// find looks for a program on the PATH, then where installers usually put it.
+func find(name, missing string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
 	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".local", "bin", "claude")
+	p := filepath.Join(home, ".local", "bin", name)
 	if _, err := os.Stat(p); err == nil {
 		return p, nil
 	}
-	return "", errors.New("Claude Code is not installed, or is not on the PATH")
+	return "", errors.New(missing)
 }
 
 func (s *Server) settings(*http.Request) (any, error) {
@@ -600,7 +614,8 @@ func (s *Server) settings(*http.Request) (any, error) {
 		_, err := exec.LookPath(h.Command[0])
 		found[name] = err == nil
 	}
-	return map[string]any{"config": c, "home": s.Config.Home, "found": found, "projects_path": config.Expand(c.ProjectsDir)}, nil
+	_, err = findHerdr()
+	return map[string]any{"config": c, "home": s.Config.Home, "found": found, "herdr": err == nil, "projects_path": config.Expand(c.ProjectsDir)}, nil
 }
 
 func (s *Server) saveSettings(r *http.Request) (any, error) {

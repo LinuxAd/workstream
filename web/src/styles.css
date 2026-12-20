@@ -396,3 +396,6 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition: none !important; }
 }
+
+/* Help on hover */
+.tip { position: fixed; inset: auto; margin: 0; max-width: 300px; padding: 7px 11px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 1.4; white-space: pre-line; pointer-events: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); }

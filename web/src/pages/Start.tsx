@@ -7,6 +7,8 @@ import { type Detail, get, post, type Run, type Settings, type Workflow } from "
 import { slug, tilde } from "../lib/format";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
+const harnessName = (h: string) => (h === "claude" ? "Claude Code" : h);
+
 interface Repo {
   name: string;
   path: string;
@@ -55,10 +57,25 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [other, setOther] = useState(repo !== "" && !known);
   const full = w.steps.filter((s) => (s.permissions ?? w.defaults.permissions) === "full" && s.type === "agent");
 
+  const usual = w.defaults.harness || settings.config.default_harness;
+  const harnesses = ["claude", ...Object.keys(settings.config.harnesses ?? {})];
+  const [harness, setHarness] = useState(() => {
+    const before = previous?.workflow.defaults.harness ?? "";
+    return before !== w.defaults.harness && harnesses.includes(before) ? before : "";
+  });
+  const agents = w.steps.filter((s) => s.type === "agent");
+  const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
+  const limited = agents.filter((s) => !s.harness && ["read", "edit"].includes(s.permissions ?? w.defaults.permissions ?? ""));
+
+  const cautions = [
+    (harness || usual) !== "claude" && limited.length > 0 && `Only Claude Code enforces permissions. Elsewhere these steps can do anything, though the workflow limits them: ${limited.map((s) => s.name).join(", ")}.`,
+    fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessName(s.harness!)})`).join(", ")}.`,
+  ].filter(Boolean);
+
   const start = () =>
     attempt(async () => {
       if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace });
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness });
       navigate(`/runs/${id}`);
     });
 
@@ -107,7 +124,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
               </Labelled>
             )}
             <div className="labelled">
-              <Switch checked={!inPlace} onChange={(v) => setInPlace(!v)}>
+              <Switch tip="Lets you carry on working in the repo while agents work on their own copy" checked={!inPlace} onChange={(v) => setInPlace(!v)}>
                 Keep it separate from my working copy
               </Switch>
               <span className="help">
@@ -118,10 +135,29 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
             </div>
           </>
         )}
+        {agents.length > 0 && (
+          <Labelled
+            label="Harness"
+            tip="The program that runs the agent steps of this run. Add others in Settings"
+            help={cautions.join(" ")}
+          >
+            <select value={harness} onChange={(e) => setHarness(e.target.value)}>
+              <option value="">Default ({harnessName(usual)})</option>
+              {harnesses
+                .filter((h) => h !== usual)
+                .map((h) => (
+                  <option key={h} value={h} disabled={!settings.found[h]}>
+                    {harnessName(h)}
+                    {settings.found[h] ? "" : " (not installed)"}
+                  </option>
+                ))}
+            </select>
+          </Labelled>
+        )}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
 
         <footer className="start-foot">
-          <Button kind="primary" icon={Play} disabled={!!blocked} onClick={start}>
+          <Button kind="primary" icon={Play} tip={blocked ?? "Start the run. You can leave this page while it works"} disabled={!!blocked} onClick={start}>
             Start
           </Button>
           <span className="muted">{blocked ?? "⌘ Enter"}</span>

@@ -165,6 +165,7 @@ export interface Change {
 export interface Config {
   projects_dir: string;
   editor: string;
+  terminal: "system" | "herdr";
   default_harness: string;
   default_model: string;
   max_parallel: number;
@@ -177,6 +178,7 @@ export interface Settings {
   config: Config;
   home: string;
   found: Record<string, boolean>;
+  herdr: boolean;
   projects_path: string;
 }
 

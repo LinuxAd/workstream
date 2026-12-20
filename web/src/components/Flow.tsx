@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Status, StepDef } from "../lib/api";
+import { tip } from "./Tips";
 import { StatusIcon, stepIcon, stepNoun } from "./ui";
 
 const H = 58;
@@ -104,7 +105,7 @@ export function Flow({ steps, selected, onSelect, status, note, bad, onInsert }:
         ))}
       </svg>
       {onInsert && (
-        <button className="insert" style={{ left: (width - gutter) / 2, top: 18 }} title="Add a step here" aria-label="Add a step at the start" onClick={(e) => onInsert(null, e.currentTarget)}>
+        <button className="insert" style={{ left: (width - gutter) / 2, top: 18 }} {...tip("Add a step here")} aria-label="Add a step at the start" onClick={(e) => onInsert(null, e.currentTarget)}>
           <Plus size={14} />
         </button>
       )}
@@ -121,7 +122,8 @@ export function Flow({ steps, selected, onSelect, status, note, bad, onInsert }:
               style={{ left: n.x, top: n.y, width: n.w, height: H }}
               aria-pressed={selected === s.id}
               onClick={() => onSelect?.(s.id)}
-              title={s.name}
+              {...(onSelect && tip(onInsert ? `Edit “${s.name}”` : `Show what happened in “${s.name}”`))}
+              title={onSelect ? undefined : s.name}
             >
               {st ? <StatusIcon status={st} size={17} /> : <Icon size={17} className="type-icon" />}
               <span className="node-text">
@@ -130,7 +132,7 @@ export function Flow({ steps, selected, onSelect, status, note, bad, onInsert }:
               </span>
             </button>
             {onInsert && (
-              <button className="insert" style={{ left: n.x + n.w / 2, top: n.y + H + 22 }} title="Add a step here" aria-label={`Add a step after ${s.name}`} onClick={(e) => onInsert(s.id, e.currentTarget)}>
+              <button className="insert" style={{ left: n.x + n.w / 2, top: n.y + H + 22 }} {...tip("Add a step here")} aria-label={`Add a step after ${s.name}`} onClick={(e) => onInsert(s.id, e.currentTarget)}>
                 <Plus size={14} />
               </button>
             )}

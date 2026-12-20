@@ -1,6 +1,7 @@
 import { Hand, Play, Settings, Workflow } from "lucide-react";
 import { Link, NavLink, Outlet, useMatch } from "react-router-dom";
 import { Empty } from "./components/ui";
+import { tip, Tips } from "./components/Tips";
 import { useStore } from "./lib/store";
 
 export function Layout() {
@@ -15,14 +16,14 @@ export function Layout() {
           <img src="/icon.svg" alt="" width={26} height={26} />
           Workstream
         </Link>
-        <NavLink to="/" end>
+        <NavLink to="/" end {...tip("Everything that needs you, is running or has finished")}>
           <Play size={16} /> Runs
           {turn.length > 0 && <span className="count turn">{turn.length}</span>}
         </NavLink>
-        <NavLink to="/workflows">
+        <NavLink to="/workflows" {...tip("Choose a workflow to run, or create and edit them")}>
           <Workflow size={16} /> Workflows
         </NavLink>
-        <NavLink to="/settings">
+        <NavLink to="/settings" {...tip("Sources, harnesses, terminal, editor and notifications")}>
           <Settings size={16} /> Settings
         </NavLink>
         {turn.length > 0 && (
@@ -52,6 +53,7 @@ export function Layout() {
         {!online && <div className="offline">Not connected to Workstream. Start it again in your terminal and this page will catch up.</div>}
         <Outlet />
       </main>
+      <Tips />
     </div>
   );
 }

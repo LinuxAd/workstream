@@ -4,6 +4,7 @@ import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-rou
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
+import { tip } from "../components/Tips";
 import { del, type Detail, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
@@ -151,6 +152,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
           {history.length > 0 && (
             <Button
               kind="quiet"
+              tip="Go back to before the last step was added, removed or redrafted"
               onClick={() => {
                 setYaml(history.at(-1)!);
                 setHistory(history.slice(0, -1));
@@ -165,6 +167,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
               icon={Trash2}
               confirm="Delete this workflow?"
               aria-label="Delete workflow"
+              tip="Delete this workflow's file. Past runs are kept"
               onClick={async () => {
                 if (await attempt(() => del(`/workflows/${source}/${name}`), "Workflow deleted")) {
                   leave("/workflows");
@@ -172,17 +175,17 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
               }}
             />
           )}
-          <Button icon={Sparkles} onClick={() => setDialog("ask")}>
+          <Button icon={Sparkles} tip="Describe a change, and have it made for you" onClick={() => setDialog("ask")}>
             Change with Claude
           </Button>
-          <Button icon={Save} disabled={!dirty} title="⌘ S" onClick={save}>
+          <Button icon={Save} disabled={!dirty} tip={dirty ? "Save to the source folder (⌘ S)" : "There is nothing to save"} onClick={save}>
             Save
           </Button>
           <Button
             kind="primary"
             icon={Play}
             disabled={issues.length > 0 || fresh}
-            title={fresh ? "Save it first" : undefined}
+            tip={fresh ? "Save it first" : issues.length ? "Fix the problems first" : dirty ? "Save, then start a run" : "Start a run"}
             onClick={async () => {
               if (!dirty || (await save())) leave(`/start/${source}/${name}`);
             }}
@@ -208,10 +211,10 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
             value={panel}
             onChange={setPanel}
             tabs={[
-              ["workflow", "Workflow"],
-              ["step", selected ? selected.name : "Step"],
-              ["yaml", "YAML"],
-              ["guide", "Guide"],
+              ["workflow", "Workflow", "Name, inputs, where it works and defaults for every agent"],
+              ["step", selected ? selected.name : "Step", "Settings for the selected step"],
+              ["yaml", "YAML", "Edit the file itself. The picture and forms follow"],
+              ["guide", "Guide", "Everything a workflow can contain"],
             ]}
           />
           {general.length > 0 && panel !== "guide" && <Failure>{general.map((i) => <div key={i.message}>{i.message}</div>)}</Failure>}
@@ -412,7 +415,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
   const harnesses = Object.keys(settings.config.harnesses ?? {});
   return (
     <div className="grid">
-      <Labelled label="Model">
+      <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Only Claude Code, and commands that include {{model}}, use it">
         <input list="model-names" value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} spellCheck={false} onChange={(e) => set("model", e.target.value.trim())} />
         <datalist id="model-names">
           {["haiku", "sonnet", "opus"].map((m) => (
@@ -420,7 +423,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           ))}
         </datalist>
       </Labelled>
-      <Labelled label="Effort">
+      <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Claude Code only">
         <select value={value.effort ?? ""} onChange={(e) => set("effort", e.target.value)}>
           <option value="">{base(inherited?.effort, "normal")}</option>
           {["low", "medium", "high", "xhigh", "max"].map((m) => (
@@ -428,7 +431,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           ))}
         </select>
       </Labelled>
-      <Labelled label="Permissions">
+      <Labelled label="Permissions" tip="What the agent may do without asking. Nobody is there to ask, so anything else is blocked. Only Claude Code enforces this">
         <select value={value.permissions ?? ""} onChange={(e) => set("permissions", e.target.value)}>
           <option value="">{base(inherited?.permissions, "auto")}</option>
           <option value="read">read: look, do not touch</option>
@@ -438,7 +441,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
         </select>
       </Labelled>
       {harnesses.length > 0 && (
-        <Labelled label="Harness">
+        <Labelled label="Harness" tip="The program that runs the agent. A harness named on a step is kept even if you choose another when you start a run">
           <select value={value.harness ?? ""} onChange={(e) => set("harness", e.target.value)}>
             <option value="">{base(inherited?.harness, settings.config.default_harness)}</option>
             {["claude", ...harnesses].map((h) => (
@@ -447,7 +450,7 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
           </select>
         </Labelled>
       )}
-      <Labelled label="Time limit (minutes)">
+      <Labelled label="Time limit (minutes)" tip="The step is stopped, and fails, if it takes longer">
         <input type="number" min={1} value={value.timeout_minutes ?? ""} placeholder={String(inherited?.timeout_minutes ?? 60)} onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
       </Labelled>
     </div>
@@ -461,17 +464,17 @@ function WorkflowForm({ yaml, w, settings, onChange }: FormProps) {
       <Labelled label="Name">
         <input value={w.name} onChange={(e) => onChange(doc.setExact(yaml, ["name"], e.target.value))} />
       </Labelled>
-      <Labelled label="Description">
+      <Labelled label="Description" tip="Shown on the Workflows page">
         <AutoTextarea rows={2} value={w.description} onChange={(e) => onChange(doc.setExact(yaml, ["description"], e.target.value))} />
       </Labelled>
-      <Labelled label="Where it works">
+      <Labelled label="Where it works" tip="The folder the steps run in. A repo gets its own worktree and branch unless you say otherwise at the start">
         <select value={w.workspace} onChange={(e) => set(["workspace"], e.target.value)}>
           <option value="new">A new project folder</option>
           <option value="repo">An existing repo</option>
           <option value="scratch">A private scratch folder</option>
         </select>
       </Labelled>
-      <ListInput label="Tags" value={w.tags ?? []} onChange={(v) => set(["tags"], v)} />
+      <ListInput label="Tags" tip="For searching. Separate with commas" value={w.tags ?? []} onChange={(v) => set(["tags"], v)} />
       <h3 className="section">Inputs</h3>
       <p className="muted">Asked for when a run starts. Prompts use them as {"{{inputs.id}}"}.</p>
       <FieldsEditor yaml={yaml} path={["inputs"]} fields={w.inputs ?? []} onChange={onChange} noun="input" />
@@ -509,7 +512,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
         </select>
       </Labelled>
       {step.on_fail && (
-        <Labelled label="At most this many times">
+        <Labelled label="At most this many times" tip="After this many fixes without passing, the run stops for you">
           <input type="number" min={1} value={step.on_fail.max ?? ""} placeholder="3" onChange={(e) => set(["on_fail", "max"], e.target.value ? Number(e.target.value) : "")} />
         </Labelled>
       )}
@@ -523,7 +526,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
         <Labelled label="Name">
           <input value={step.name} onChange={(e) => set("name", e.target.value)} />
         </Labelled>
-        <Labelled label="Id" help={idOk ? undefined : "Use a unique id of lowercase letters, numbers, - and _"}>
+        <Labelled label="Id" tip="How other steps refer to this one. Renaming it updates them" help={idOk ? undefined : "Use a unique id of lowercase letters, numbers, - and _"}>
           <input className="mono" value={id} spellCheck={false} aria-invalid={!idOk} onChange={(e) => setId(e.target.value)} onBlur={() => (idOk ? id !== step.id && onRename(id) : setId(step.id))} />
         </Labelled>
       </div>
@@ -534,7 +537,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
           <AgentOptions value={step} inherited={w.defaults} settings={settings} set={set} />
           <ListInput label="Files it must create" value={step.produces ?? []} onChange={(v) => set("produces", v)} placeholder="docs/plan.md" help="Separate with commas. The next handoff shows them." />
           {earlierAgents.length > 0 && (
-            <Labelled label="Memory">
+            <Labelled label="Memory" tip="Continue an earlier step's conversation, so the agent knows everything it read and decided">
               <select value={step.session ?? ""} onChange={(e) => set("session", e.target.value)}>
                 <option value="">Start fresh, with the previous step's summary</option>
                 {earlierAgents.map((s) => (
@@ -547,6 +550,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
           )}
           <div className="labelled">
             <Switch
+              tip="The agent must end with PASS or FAIL. A failure can send the work back to be fixed"
               checked={!!step.verdict}
               onChange={(v) => {
                 const next = doc.set(yaml, ["steps", index, "verdict"], v);
@@ -562,7 +566,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
       {step.type === "shell" && (
         <>
           <TemplateText label="Command" mono value={step.run ?? ""} refs={env} onChange={(v) => set("run", v)} help="Runs with bash. A non-zero exit is a failure." />
-          <Labelled label="Time limit (minutes)">
+          <Labelled label="Time limit (minutes)" tip="The command is stopped, and fails, if it takes longer">
             <input type="number" min={1} value={step.timeout_minutes ?? ""} placeholder="60" onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
           </Labelled>
           {onFail}
@@ -571,7 +575,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
       {step.type === "handoff" && (
         <>
           <TemplateText label="What to ask" value={step.message ?? ""} refs={refs.map((r) => `{{${r}}}`)} onChange={(v) => set("message", v)} help="Markdown works here." />
-          <Labelled label="“Request changes” goes to">
+          <Labelled label="“Request changes” goes to" tip="That agent gets your comments and tries again, then you are asked again">
             <select value={step.revise ?? ""} onChange={(e) => set("revise", e.target.value)}>
               <option value="">Nobody: approve only</option>
               {earlierAgents.map((s) => (
@@ -593,7 +597,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
         <span className="label">Runs after</span>
         <div className="chips">
           {choices.map((s) => (
-            <label key={s.id} className="chip">
+            <label key={s.id} className="chip" {...tip(`Wait for “${s.name}” to finish first`)}>
               <input type="checkbox" checked={step.needs.includes(s.id)} onChange={(e) => onChange(doc.setNeeds(yaml, step.id, e.target.checked ? [...step.needs, s.id] : step.needs.filter((n) => n !== s.id)))} />
               {s.name}
             </label>
@@ -606,7 +610,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
         <input className="mono" value={step.when ?? ""} spellCheck={false} onChange={(e) => set("when", e.target.value)} />
       </Labelled>
       <footer>
-        <Button kind="quiet" icon={Trash2} onClick={onRemove}>
+        <Button kind="quiet" icon={Trash2} tip="Remove this step. Undo brings it back" onClick={onRemove}>
           Remove step
         </Button>
       </footer>
@@ -632,7 +636,7 @@ function TemplateText({ label, value, refs, onChange, mono, help }: { label: str
         <div className="refs">
           <span className="muted">Insert</span>
           {refs.map((r) => (
-            <button key={r} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(r)}>
+            <button key={r} type="button" {...tip("Insert this value where the cursor is")} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(r)}>
               {r}
             </button>
           ))}
@@ -643,10 +647,10 @@ function TemplateText({ label, value, refs, onChange, mono, help }: { label: str
 }
 
 /** Edits a list as comma-separated text, keeping what is typed until it loses focus. */
-function ListInput({ label, value, onChange, placeholder, help }: { label: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; help?: string }) {
+function ListInput({ label, value, onChange, placeholder, help, tip }: { label: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; help?: string; tip?: string }) {
   const [text, setText] = useState<string | null>(null);
   return (
-    <Labelled label={label} help={help}>
+    <Labelled label={label} help={help} tip={tip}>
       <input
         value={text ?? value.join(", ")}
         placeholder={placeholder}
@@ -671,10 +675,10 @@ function FieldsEditor({ yaml, path, fields, onChange, noun }: { yaml: string; pa
             <Labelled label="Question">
               <input value={f.label ?? ""} placeholder={doc.humanise(f.id ?? "")} onChange={(e) => set(i, "label", e.target.value)} />
             </Labelled>
-            <Labelled label="Id">
+            <Labelled label="Id" tip="How prompts and commands refer to the answer">
               <input className="mono" value={f.id ?? ""} spellCheck={false} onChange={(e) => onChange(doc.setExact(yaml, [...path, i, "id"], e.target.value))} />
             </Labelled>
-            <Labelled label="Type">
+            <Labelled label="Type" tip="How it is answered">
               <select value={f.type ?? "string"} onChange={(e) => set(i, "type", e.target.value)}>
                 <option value="string">One line</option>
                 <option value="text">Several lines</option>
@@ -683,13 +687,13 @@ function FieldsEditor({ yaml, path, fields, onChange, noun }: { yaml: string; pa
                 <option value="number">Number</option>
               </select>
             </Labelled>
-            <Labelled label="Default">
+            <Labelled label="Default" tip="Filled in already when the form opens">
               <input value={String(f.default ?? "")} onChange={(e) => set(i, "default", e.target.value)} />
             </Labelled>
           </div>
           {f.type === "select" && <ListInput label="Options" value={(f.options ?? []).map(String)} onChange={(v) => set(i, "options", v)} help="Separate with commas." />}
           <div className="field-foot">
-            <Switch checked={!!f.required} onChange={(v) => set(i, "required", v)}>
+            <Switch tip="It must be answered before going on" checked={!!f.required} onChange={(v) => set(i, "required", v)}>
               Required
             </Switch>
             <Button kind="quiet" icon={X} onClick={() => onChange(doc.set(yaml, path, fields.filter((_, n) => n !== i)))}>

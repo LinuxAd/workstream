@@ -71,7 +71,7 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-Use it with `harness: codex` on a step, or make it the default. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue.
+Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The choice at the start applies to every agent step that does not name its own harness. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue.
 
 ### Pi
 
@@ -79,6 +79,10 @@ Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] 
 
 - Pi always uses its own default model. `model`, `effort` and `budget_usd` on a step are ignored.
 - `permissions` is ignored too. Pi never asks before acting, so **even a `read` step can change files and run commands**.
+
+## Terminal
+
+The terminal button on a run opens its folder, so you can look around or run commands yourself. On a Claude Code step, **Take over in terminal** opens the agent's conversation there instead. Both use the app your Mac opens `.command` files with, or [Herdr](https://herdr.dev) if you choose it in Settings. In Herdr, each run gets a space of its own, and an agent you take over opens as a tab in it.
 
 ## Safety
 

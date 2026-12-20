@@ -6,6 +6,7 @@ import { Changes } from "../components/Diff";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, StatusBadge, statusText, stepNoun, Tabs } from "../components/ui";
+import { tip } from "../components/Tips";
 import { type Change, del, filePath, get, post, put, type Run, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
@@ -95,16 +96,17 @@ function RunView({ run }: { run: Run }) {
             <StatusBadge status={run.status} />
             <Link to={`/workflows/${run.workflow_id}`}>{run.workflow.name}</Link>
             <span>{duration(run.created_at, run.finished_at, now)}</span>
-            {cost > 0 && <span title="What this would cost at API prices. A Claude subscription is not charged per run.">{money(cost)} at API prices</span>}
+            {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
+            {run.workflow.defaults.harness && <span {...tip("The harness for steps that do not name their own")}>{run.workflow.defaults.harness}</span>}
             {run.workspace.branch && <code>{run.workspace.branch}</code>}
           </p>
         </div>
         <div className="actions">
-          <Button kind="quiet" icon={FolderOpen} title={`Open ${tilde(run.workspace.path)}`} aria-label="Open folder" onClick={() => open("folder")} />
-          <Button kind="quiet" icon={SquareTerminal} title="Open in terminal" aria-label="Open in terminal" onClick={() => open("terminal")} />
-          <Button kind="quiet" icon={Code2} title="Open in editor" aria-label="Open in editor" onClick={() => open("editor")} />
+          <Button kind="quiet" icon={FolderOpen} tip={`Show the files this run works on in Finder: ${tilde(run.workspace.path)}`} aria-label="Open folder" onClick={() => open("folder")} />
+          <Button kind="quiet" icon={SquareTerminal} tip="Open a terminal in this run's folder, to look around or run commands yourself. Choose which terminal in Settings" aria-label="Open in terminal" onClick={() => open("terminal")} />
+          <Button kind="quiet" icon={Code2} tip="Open this run's folder in your editor. Choose which editor in Settings" aria-label="Open in editor" onClick={() => open("editor")} />
           {live ? (
-            <ConfirmButton icon={X} confirm="Stop this run?" onClick={() => attempt(() => post(`/runs/${run.id}/cancel`))}>
+            <ConfirmButton icon={X} tip="Stop the steps that are running. Files stay as they are" confirm="Stop this run?" onClick={() => attempt(() => post(`/runs/${run.id}/cancel`))}>
               Cancel
             </ConfirmButton>
           ) : (
@@ -114,12 +116,12 @@ function RunView({ run }: { run: Run }) {
                 icon={Trash2}
                 confirm={run.workspace.type === "new" ? "Delete? The project is kept" : "Delete this run?"}
                 aria-label="Delete run"
-                title="Delete run"
+                tip={`Delete this run and its history. ${run.workspace.type === "scratch" ? "Its files are deleted too" : run.workspace.repo ? "Its worktree goes too, but the branch is kept" : "The project folder is kept"}`}
                 onClick={async () => {
                   if (await attempt(() => del(`/runs/${run.id}`), "Run deleted")) navigate("/");
                 }}
               />
-              <Button icon={RotateCcw} onClick={() => navigate(`/start/${run.workflow_id}?from=${run.id}`)}>
+              <Button icon={RotateCcw} tip="Start a new run with the same answers, which you can change first" onClick={() => navigate(`/start/${run.workflow_id}?from=${run.id}`)}>
                 Run again
               </Button>
             </>
@@ -138,9 +140,9 @@ function RunView({ run }: { run: Run }) {
             value={view}
             onChange={(v) => go(v === "step" ? { step: selected } : { view: v, step: selected })}
             tabs={[
-              ["step", def.name],
-              ["changes", "Changes"],
-              ["files", "Files"],
+              ["step", def.name, "The selected step: what it did and what you can do next"],
+              ["changes", "Changes", "Every file that differs from when the run started"],
+              ["files", "Files", "Browse and edit the files in the workspace"],
             ]}
           />
           {waitingElsewhere && (
@@ -224,7 +226,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
         </span>
         {count > 1 && (
-          <select aria-label="Attempt" value={index} onChange={(e) => setPinned(Number(e.target.value))}>
+          <select aria-label="Attempt" {...tip("This step ran more than once. Choose which attempt to look at")} value={index} onChange={(e) => setPinned(Number(e.target.value))}>
             {state.attempts.map((a, i) => (
               <option key={i} value={i}>
                 Attempt {i + 1}: {{ start: "first go", feedback: "your feedback", answer: "your answer", check: "fixing a failed check", resume: "continued" }[a.reason] ?? a.reason}
@@ -237,7 +239,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           label="Step details"
           value={shown}
           onChange={setTab}
-          tabs={[...(agent && attempt.output ? [["result", "Result"] as ["result", string]] : []), ["activity", agent ? "Activity" : "Output"], ["prompt", agent ? "Prompt" : "Command"]]}
+          tabs={[...(agent && attempt.output ? [["result", "Result", "The agent's final message, which is passed to the next step"] as ["result", string, string]] : []), ["activity", agent ? "Activity" : "Output", agent ? "What the agent said and did, as it happens" : "What the command printed"], ["prompt", agent ? "Prompt" : "Command", agent ? "Exactly what the agent was asked, with earlier work filled in" : "The command that was run"]]}
         />
       </div>
 
@@ -306,7 +308,7 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
         <footer>
           <span className="muted">The agent carries on from where it stopped.</span>
           <span className="spacer" />
-          <Button kind="turn" disabled={!text.trim()} onClick={act("answer", { text })}>
+          <Button kind="turn" tip="⌘ Enter" disabled={!text.trim()} onClick={act("answer", { text })}>
             Send answer
           </Button>
         </footer>
@@ -317,14 +319,23 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
   const failed = state.status === "failed";
   const stopped = failed || state.status === "cancelled";
   const takeOver = session && (
-    <Button
-      kind="quiet"
-      icon={Copy}
-      title="Copies a command that opens this conversation in your terminal"
-      onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && claude --resume ${session}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
-    >
-      Copy session command
-    </Button>
+    <>
+      <Button
+        kind="quiet"
+        icon={SquareTerminal}
+        tip="Open this conversation in your terminal, and carry on with the agent yourself"
+        onClick={() => attempt(() => post(`/runs/${run.id}/open`, { target: "terminal", session }))}
+      >
+        Take over in terminal
+      </Button>
+      <Button
+        kind="quiet"
+        icon={Copy}
+        aria-label="Copy session command"
+        tip="Copy the command that opens this conversation, to paste in any terminal"
+        onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && claude --resume ${session}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
+      />
+    </>
   );
   return (
     <div className={`decision ${failed ? "bad" : ""}`}>
@@ -345,22 +356,22 @@ function StepActions({ run, def, state, session }: { run: Run; def: StepDef; sta
         {open && agent ? (
           <>
             <Button onClick={() => setOpen(false)}>Back</Button>
-            <Button kind="primary" icon={StepForward} disabled={!stopped && !text.trim()} onClick={act("rerun", { keep: true, text })}>
+            <Button kind="primary" icon={StepForward} tip="The agent keeps its memory of this step. Later steps run again" disabled={!stopped && !text.trim()} onClick={act("rerun", { keep: true, text })}>
               Continue session
             </Button>
           </>
         ) : (
           <>
             {failed && (
-              <ConfirmButton confirm="Treat as done and move on?" onClick={act("accept")}>
+              <ConfirmButton tip="Ignore the failure and carry on with the next step" confirm="Treat as done and move on?" onClick={act("accept")}>
                 Accept as it is
               </ConfirmButton>
             )}
-            <ConfirmButton icon={RotateCcw} confirm="Later steps will run again" onClick={act("rerun", { keep: false })}>
+            <ConfirmButton icon={RotateCcw} tip={agent ? "Run this step from the beginning, with no memory of this attempt. Files stay as they are" : "Run this command again"} confirm="Later steps will run again" onClick={act("rerun", { keep: false })}>
               {agent ? "Start again" : "Run again"}
             </ConfirmButton>
             {agent && (
-              <Button kind={stopped ? "primary" : undefined} icon={StepForward} onClick={() => setOpen(true)}>
+              <Button kind={stopped ? "primary" : undefined} icon={StepForward} tip={stopped ? "Pick up where the agent stopped, with a note from you if you like" : "Tell the agent what to do differently. It remembers what it did"} onClick={() => setOpen(true)}>
                 {stopped ? "Continue" : "Ask for changes"}
               </Button>
             )}
@@ -404,13 +415,13 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
   const changes = useLoad(() => get<Change[]>(`/runs/${run.id}/changes`), [run.id, version, run.status]);
 
   const summaries = before.filter((s) => run.steps[s.id].output);
-  const diff: [string, ReactNode][] = changes.data?.length ? [["changes", `Changes (${changes.data.length})`]] : [];
+  const diff: [string, ReactNode, string?][] = changes.data?.length ? [["changes", `Changes (${changes.data.length})`, "Every file that differs from when the run started"]] : [];
   // A workflow that shows no files is asking about the changes themselves.
   const diffFirst = def.show?.length === 0;
-  const tabs: [string, ReactNode][] = [
+  const tabs: [string, ReactNode, string?][] = [
     ...(diffFirst ? diff : []),
-    ...files.map((f): [string, ReactNode] => [f, f.split("/").at(-1)]),
-    ...(summaries.length ? [["summary", "Summary"] as [string, ReactNode]] : []),
+    ...files.map((f): [string, ReactNode, string] => [f, f.split("/").at(-1), f]),
+    ...(summaries.length ? [["summary", "Summary", "What the steps before this one reported"] as [string, ReactNode, string]] : []),
     ...(diffFirst ? [] : diff),
   ];
   const [tab, setTab] = useState<string | null>(null);
@@ -481,11 +492,11 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
             <span className="muted">{target ? `Changes go back to “${target.name}”` : ""}</span>
             <span className="spacer" />
             {target && (
-              <Button icon={Undo2} disabled={!text.trim()} onClick={act("revise")}>
+              <Button icon={Undo2} tip={text.trim() ? `Send your comments to “${target.name}”, then ask you again` : "Write what should change first"} disabled={!text.trim()} onClick={act("revise")}>
                 Request changes
               </Button>
             )}
-            <Button kind="turn" icon={ArrowRight} disabled={!!needed} title={needed ? `${needed.label} is needed` : "⌘ Enter"} onClick={act("approve")}>
+            <Button kind="turn" icon={ArrowRight} disabled={!!needed} tip={needed ? `Answer “${needed.label}” first` : "Accept the work and start the next step (⌘ Enter)"} onClick={act("approve")}>
               Approve and continue
             </Button>
           </footer>
@@ -500,7 +511,7 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
               </span>
             ))}
             <span className="spacer" />
-            <ConfirmButton icon={RotateCcw} confirm="Later steps will run again" onClick={() => attempt(() => post(`/runs/${run.id}/steps/${def.id}/rerun`, {}))}>
+            <ConfirmButton icon={RotateCcw} tip="Reopen this handoff, to request changes or answer differently" confirm="Later steps will run again" onClick={() => attempt(() => post(`/runs/${run.id}/steps/${def.id}/rerun`, {}))}>
               Decide again
             </ConfirmButton>
           </footer>
@@ -540,14 +551,14 @@ function Document({ run, path, editable }: { run: string; path: string; editable
         <span className="spacer" />
         {draft !== null ? (
           <>
-            <Button onClick={() => setDraft(null)}>Discard</Button>
-            <Button kind="primary" onClick={save}>
+            <Button tip="Close without keeping your edits" onClick={() => setDraft(null)}>Discard</Button>
+            <Button kind="primary" tip="Write your edits to the file. Later steps see them" onClick={save}>
               Save
             </Button>
           </>
         ) : (
           editable && !data.binary && (
-            <Button kind="quiet" icon={Pencil} onClick={() => setDraft(data.content)}>
+            <Button kind="quiet" icon={Pencil} tip="Change this file yourself" onClick={() => setDraft(data.content)}>
               Edit
             </Button>
           )
@@ -580,7 +591,7 @@ function ChangesView({ run }: { run: Run }) {
           {plural(data.length, "file")} changed since the run started, <span className="plus">+{data.reduce((n, c) => n + c.added, 0)}</span> <span className="minus">−{data.reduce((n, c) => n + c.deleted, 0)}</span>
         </p>
         {run.status === "running" && (
-          <Button kind="quiet" onClick={reload}>
+          <Button kind="quiet" tip="Look again for files changed by the steps still running" onClick={reload}>
             Refresh
           </Button>
         )}

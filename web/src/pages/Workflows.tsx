@@ -64,7 +64,7 @@ function DraftDialog({ onClose }: { onClose: () => void }) {
       <footer>
         {busy && <span className="muted">This usually takes under a minute.</span>}
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" icon={Sparkles} disabled={!request.trim()} onClick={go}>
+        <Button kind="primary" icon={Sparkles} tip="Your default harness writes it. Nothing is saved until you say so" disabled={!request.trim()} onClick={go}>
           Draft it
         </Button>
       </footer>
@@ -126,11 +126,11 @@ function Card({ entry }: { entry: Entry }) {
       )}
       <footer>
         {!broken && (
-          <Button kind="primary" icon={Play} onClick={() => navigate(`/start/${entry.id}`)}>
+          <Button kind="primary" icon={Play} tip="Answer its questions, then start" onClick={() => navigate(`/start/${entry.id}`)}>
             Run
           </Button>
         )}
-        <Button icon={Pencil} onClick={() => navigate(`/workflows/${entry.id}`)}>
+        <Button icon={Pencil} tip="Change its steps, prompts and handoffs" onClick={() => navigate(`/workflows/${entry.id}`)}>
           Edit
         </Button>
         <span className="tags">{w?.tags?.map((t) => <i key={t}>{t}</i>)}</span>
@@ -161,10 +161,10 @@ export function WorkflowsPage() {
       <header className="page-head">
         <h1>Workflows</h1>
         {data.entries.length > 6 && <input type="search" placeholder="Search" aria-label="Search workflows" value={query} onChange={(e) => setQuery(e.target.value)} />}
-        <Button icon={Sparkles} onClick={() => setDialog("draft")}>
+        <Button icon={Sparkles} tip="Describe a task, and get a workflow to check and edit" onClick={() => setDialog("draft")}>
           Draft with Claude
         </Button>
-        <Button kind="primary" icon={Plus} disabled={!data.sources.length} onClick={() => navigate("/workflows/new")}>
+        <Button kind="primary" icon={Plus} tip={data.sources.length ? "Build one yourself, starting from a single step" : "Add a source first, so there is somewhere to save it"} disabled={!data.sources.length} onClick={() => navigate("/workflows/new")}>
           New workflow
         </Button>
       </header>
@@ -195,17 +195,17 @@ export function WorkflowsPage() {
               )}
               <span className="spacer" />
               {s.changed.length > 0 && (
-                <Button icon={CloudUpload} onClick={() => setDialog(s)}>
+                <Button icon={CloudUpload} tip={`Not committed yet: ${s.changed.join(", ")}`} onClick={() => setDialog(s)}>
                   {s.remote ? "Commit and push" : "Commit"} ({s.changed.length})
                 </Button>
               )}
               {s.remote && s.changed.length === 0 && s.ahead > 0 && (
-                <Button icon={CloudUpload} onClick={() => attempt(() => post(`/sources/${s.name}/push`), "Pushed").then(reload)}>
+                <Button icon={CloudUpload} tip="Send your commits to the remote repo" onClick={() => attempt(() => post(`/sources/${s.name}/push`), "Pushed").then(reload)}>
                   Push {plural(s.ahead, "commit")}
                 </Button>
               )}
               {s.remote && (
-                <Button kind="quiet" icon={RefreshCw} onClick={() => attempt(() => post(`/sources/${s.name}/sync`), "Up to date").then(reload)}>
+                <Button kind="quiet" icon={RefreshCw} tip="Fetch the latest workflows from the remote repo" onClick={() => attempt(() => post(`/sources/${s.name}/sync`), "Up to date").then(reload)}>
                   Sync
                 </Button>
               )}

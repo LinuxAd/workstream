@@ -123,3 +123,85 @@ func TestFenced(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestHarnessChosenAtStart(t *testing.T) {
+	h, _ := newServer(t)
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
+	os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte(`
+name: A
+defaults: {harness: one}
+steps:
+  - {id: plain, type: agent, prompt: go}
+  - {id: named, type: agent, harness: one, prompt: go}
+`), 0o644)
+	if w := do(h, "POST", "/api/sources", `{"name":"agents","path":"`+src+`"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	var settings struct{ Config map[string]any }
+	json.Unmarshal(do(h, "GET", "/api/settings", "").Body.Bytes(), &settings)
+	settings.Config["harnesses"] = map[string]any{"one": map[string]any{"command": []string{"echo", "from one"}}, "two": map[string]any{"command": []string{"echo", "from two"}}}
+	b, _ := json.Marshal(settings.Config)
+	if w := do(h, "PUT", "/api/settings", string(b)); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+
+	if w := do(h, "POST", "/api/runs", `{"source":"agents","name":"a","harness":"nope"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "nope") {
+		t.Errorf("unknown harness: %d %s", w.Code, w.Body)
+	}
+	var started struct{ ID string }
+	json.Unmarshal(do(h, "POST", "/api/runs", `{"source":"agents","name":"a","harness":"two"}`).Body.Bytes(), &started)
+	var run struct {
+		Status string
+		Steps  map[string]struct{ Output string }
+	}
+	for end := time.Now().Add(5 * time.Second); run.Status != "succeeded"; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%+v", run)
+		}
+		json.Unmarshal(do(h, "GET", "/api/runs/"+started.ID, "").Body.Bytes(), &run)
+	}
+	if run.Steps["plain"].Output != "from two" || run.Steps["named"].Output != "from one" {
+		t.Errorf("outputs = %+v", run.Steps)
+	}
+}
+
+func TestOpenHerdr(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	put := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(opener(), "exit 0")
+	// The window is not ready the first time it is asked.
+	put("herdr-app", `if [ "$1" = ls ]; then
+  [ -e '`+bin+`/ready' ] || { touch '`+bin+`/ready'; exit 1; }
+  echo '{"spaces":[{"id":"far","folder":"/known","machine":"vps"},{"id":"sp1","folder":"/known","machine":null}]}'
+else echo "$2 $3" >> '`+log+`'; fi`)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	for _, c := range []struct {
+		dir  string
+		argv []string
+		want string
+	}{
+		{"/new", nil, `space.new {"folder":"/new","name":"My run","tab":"shell"}`},
+		{"/known", nil, `space.select {"id":"sp1"}`},
+		{"/known", []string{"claude"}, `tab.new {"argv":["claude"],"folder":"/known","name":"shell","space":"sp1"}`},
+	} {
+		os.Remove(log)
+		if err := openHerdr(c.dir, "My run", "shell", c.argv); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(log); strings.TrimSpace(string(got)) != c.want {
+			t.Errorf("%s %v: %s", c.dir, c.argv, got)
+		}
+	}
+
+	put("herdr-app", `[ "$1" = ls ] && echo '{"spaces":[]}' || { echo '{"error":"no such folder"}'; exit 1; }`)
+	if err := openHerdr("/new", "My run", "shell", nil); err == nil || !strings.Contains(err.Error(), "no such folder") {
+		t.Errorf("err = %v", err)
+	}
+}
