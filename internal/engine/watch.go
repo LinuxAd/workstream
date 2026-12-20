@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/harness"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 // WatchStep mirrors saved events into a terminal. It follows the same step

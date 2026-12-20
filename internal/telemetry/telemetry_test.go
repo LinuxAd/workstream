@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 func TestCloseWithoutRecordingLeavesDiskUntouched(t *testing.T) {

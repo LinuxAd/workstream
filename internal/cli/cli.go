@@ -15,7 +15,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/LinuxAd/multi-tasker/internal/engine"
+	"github.com/LinuxAd/workstream/internal/engine"
 )
 
 // UsageError is a command used wrongly, as opposed to a request that failed.

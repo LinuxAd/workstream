@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/workstream/internal/harness"
 )
 
 func TestProcessTree(t *testing.T) {

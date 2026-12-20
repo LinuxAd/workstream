@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 type Status string

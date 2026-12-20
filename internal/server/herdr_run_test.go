@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/engine"
+	"github.com/LinuxAd/workstream/internal/engine"
 )
 
 func TestLayoutRunTargetsItsOwnSpaceAndPanes(t *testing.T) {

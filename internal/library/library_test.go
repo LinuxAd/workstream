@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/config"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/config"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 const flow = "name: Hi\nsteps: [{id: a, type: shell, run: ls}]\n"

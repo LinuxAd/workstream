@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/LinuxAd/multi-tasker/internal/config"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/config"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 type Library struct {

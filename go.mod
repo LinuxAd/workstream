@@ -1,4 +1,4 @@
-module github.com/LinuxAd/multi-tasker
+module github.com/LinuxAd/workstream
 
 go 1.27.5
 

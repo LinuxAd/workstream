@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
-	"github.com/LinuxAd/multi-tasker/internal/telemetry"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/harness"
+	"github.com/LinuxAd/workstream/internal/telemetry"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 // scripted is a harness whose behaviour each test supplies.

@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/harness"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/harness"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 func TestLaunchAgentPrecedence(t *testing.T) {

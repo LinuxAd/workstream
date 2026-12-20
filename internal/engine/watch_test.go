@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 func TestWatchRunSkipsOrchestratorsButNotTheirChildren(t *testing.T) {

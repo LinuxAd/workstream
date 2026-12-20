@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/config"
-	"github.com/LinuxAd/multi-tasker/internal/engine"
+	"github.com/LinuxAd/workstream/internal/config"
+	"github.com/LinuxAd/workstream/internal/engine"
 )
 
 // WatchRun mirrors output without giving Herdr ownership of a harness process.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 // Data is the versioned export format. Keys are restricted to the dimensions

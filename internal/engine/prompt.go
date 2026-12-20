@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 // systemPrompt holds only what is true of every step. Claude Code keeps a

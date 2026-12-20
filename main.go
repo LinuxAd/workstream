@@ -19,14 +19,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/cli"
-	"github.com/LinuxAd/multi-tasker/internal/config"
-	"github.com/LinuxAd/multi-tasker/internal/engine"
-	"github.com/LinuxAd/multi-tasker/internal/library"
-	"github.com/LinuxAd/multi-tasker/internal/server"
-	"github.com/LinuxAd/multi-tasker/internal/telemetry"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/web"
+	"github.com/LinuxAd/workstream/internal/cli"
+	"github.com/LinuxAd/workstream/internal/config"
+	"github.com/LinuxAd/workstream/internal/engine"
+	"github.com/LinuxAd/workstream/internal/library"
+	"github.com/LinuxAd/workstream/internal/server"
+	"github.com/LinuxAd/workstream/internal/telemetry"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/web"
 )
 
 const usage = `Workstream runs agentic workflows with human handoffs.

@@ -20,13 +20,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/LinuxAd/multi-tasker/internal/config"
-	"github.com/LinuxAd/multi-tasker/internal/engine"
-	"github.com/LinuxAd/multi-tasker/internal/harness"
-	"github.com/LinuxAd/multi-tasker/internal/library"
-	"github.com/LinuxAd/multi-tasker/internal/telemetry"
-	"github.com/LinuxAd/multi-tasker/internal/workflow"
-	"github.com/LinuxAd/multi-tasker/internal/workspace"
+	"github.com/LinuxAd/workstream/internal/config"
+	"github.com/LinuxAd/workstream/internal/engine"
+	"github.com/LinuxAd/workstream/internal/harness"
+	"github.com/LinuxAd/workstream/internal/library"
+	"github.com/LinuxAd/workstream/internal/telemetry"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 type Server struct {
