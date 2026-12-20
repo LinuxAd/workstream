@@ -93,6 +93,14 @@ func (l *lineWriter) flush() {
 	}
 }
 
+type processKey struct{}
+
+// WithProcess reports the root process of an Exec while it is running. A zero
+// PID means it has stopped. PIDs are transient and must not be persisted.
+func WithProcess(ctx context.Context, report func(int)) context.Context {
+	return context.WithValue(ctx, processKey{}, report)
+}
+
 // Exec runs a command in its own process group, passing on output by line.
 // When ctx ends, or the command exits, the whole group is stopped.
 func Exec(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string)) error {
@@ -116,6 +124,10 @@ func Exec(ctx context.Context, dir string, env, argv []string, stdin string, std
 
 	if err := cmd.Start(); err != nil {
 		return err
+	}
+	if report, ok := ctx.Value(processKey{}).(func(int)); ok {
+		report(cmd.Process.Pid)
+		defer report(0)
 	}
 	err := cmd.Wait()
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // stragglers; an error means there were none

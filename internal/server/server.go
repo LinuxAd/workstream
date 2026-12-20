@@ -117,6 +117,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		return s.Engine.Events(r.PathValue("run"), r.PathValue("step"), n)
 	})
+	api("GET /api/runs/{run}/steps/{step}/attempts/{n}/processes", func(r *http.Request) (any, error) {
+		n, err := strconv.Atoi(r.PathValue("n"))
+		if err != nil {
+			return nil, engine.ErrNotFound
+		}
+		return s.Engine.Processes(r.PathValue("run"), r.PathValue("step"), n)
+	})
 	api("GET /api/runs/{run}/changes", s.inWorkspace(func(w workspace.Workspace, _ *http.Request) (any, error) { return w.Changes() }))
 	api("GET /api/runs/{run}/files", s.inWorkspace(func(w workspace.Workspace, _ *http.Request) (any, error) { return w.Files() }))
 	api("GET /api/runs/{run}/file", s.inWorkspace(readFile))

@@ -2,6 +2,8 @@
 
 `docs/SPEC.md` is the source of truth for what the app does and why. When a change alters behaviour, update the spec in the same commit, along with `README.md` and `internal/workflow/authoring.md` where they cover it.
 
+For run failures or apparent stalls, start with `docs/DEBUGGING.md`: it explains the run state, recorded events, live process diagnostics, optional aggregate telemetry and safe inspection of the owner's server.
+
 ## Finishing a change
 
 Commit and push straight to `main`. This is standing permission from the owner, for this repo only: no branch, pull request or further approval is needed once all of these are true.

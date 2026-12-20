@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgentActivity, Terminal, useEvents } from "../components/Activity";
 import { Changes } from "../components/Diff";
+import { Diagnostics } from "../components/Diagnostics";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
@@ -330,7 +331,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           {attempt.denials && <Denials list={attempt.denials} />}
         </div>
       )}
-      {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} session={!!attempt.session_id} harness={attempt.harness} />}
+      {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} started={attempt.started_at} now={now} session={!!attempt.session_id} harness={attempt.harness} />}
       {shown === "prompt" && (
         <div className="scroll pad">
           <pre className="source-text">{attempt.prompt}</pre>
@@ -357,12 +358,15 @@ function Denials({ list }: { list: string[] }) {
   );
 }
 
-function Log({ run, def, index, running, session, harness }: { run: Run; def: StepDef; index: number; running: boolean; session: boolean; harness?: string }) {
+function Log({ run, def, index, running, started, now, session, harness }: { run: Run; def: StepDef; index: number; running: boolean; started: string; now: number; session: boolean; harness?: string }) {
   const events = useEvents(run.id, def.id, index);
   if (!events) return <div className="scroll" />;
   // Only Claude Code reports structured events. Other programs write lines.
   const lines = def.type === "shell" || (harness !== undefined && harness !== "claude") || (!session && events.some((e) => e.kind === "text"));
-  return lines ? <Terminal events={events} running={running} /> : <AgentActivity events={events} running={running} />;
+  return <>
+    {running && <Diagnostics run={run.id} step={def.id} attempt={index} started={started} events={events} now={now} />}
+    {lines ? <Terminal events={events} running={running} /> : <AgentActivity events={events} running={running} />}
+  </>;
 }
 
 function StepActions({ run, def, state, attempt: current }: { run: Run; def: StepDef; state: StepState; attempt?: AgentAttempt }) {

@@ -63,6 +63,8 @@ Workflows can be made in the visual builder, written by hand, or drafted by Clau
 
 Set `WORKSTREAM_HOME` to keep this somewhere else.
 
+On a running step, **Inspect live processes** shows the current process tree, PIDs, elapsed times and command lines. It refreshes while open and can help locate a command that has stopped making progress, including with harnesses that do not stream tool calls. A quiet-output timer is a clue, not proof of a stall. Process snapshots are not saved, and command arguments can contain private information. See the [debugging guide](docs/DEBUGGING.md) for run state, activity and telemetry.
+
 ## Other harnesses
 
 Any program that takes a prompt and prints an answer can run agent steps. Add it in Settings, or in `config.yaml`:

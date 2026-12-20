@@ -65,19 +65,20 @@ type Options struct {
 type Engine struct {
 	opt Options
 
-	mu      sync.Mutex
-	runs    map[string]*Run
-	cancels map[string]context.CancelCauseFunc // "run/step" -> cancel the current attempt
-	agents  int                                // agent attempts holding a slot
-	slots   *sync.Cond
-	childCh chan struct{} // closed and replaced whenever a run changes state
-	closed  bool
-	loading bool
-	wg      sync.WaitGroup
+	mu        sync.Mutex
+	runs      map[string]*Run
+	cancels   map[string]context.CancelCauseFunc // "run/step" -> cancel the current attempt
+	processes map[processKey]int                 // active attempt -> root PID, never persisted
+	agents    int                                // agent attempts holding a slot
+	slots     *sync.Cond
+	childCh   chan struct{} // closed and replaced whenever a run changes state
+	closed    bool
+	loading   bool
+	wg        sync.WaitGroup
 }
 
 func New(opt Options) (*Engine, error) {
-	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}, childCh: make(chan struct{}), loading: true}
+	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}, processes: map[processKey]int{}, childCh: make(chan struct{}), loading: true}
 	e.slots = sync.NewCond(&e.mu)
 	paths, err := filepath.Glob(filepath.Join(opt.Dir, "*", "run.json"))
 	if err != nil {
@@ -328,6 +329,16 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 					res, err = job(ctx, log.emit)
 				} else {
 					tctx, stop := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("Stopped after %d minutes, the time limit for this step", settings.TimeoutMinutes))
+					pk := processKey{r.ID, def.ID, n}
+					tctx = harness.WithProcess(tctx, func(pid int) {
+						e.mu.Lock()
+						defer e.mu.Unlock()
+						if pid == 0 {
+							delete(e.processes, pk)
+						} else {
+							e.processes[pk] = pid
+						}
+					})
 					res, err = job(tctx, log.emit)
 					stop()
 				}

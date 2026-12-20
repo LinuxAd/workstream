@@ -280,6 +280,12 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .editor:focus-visible { outline: 0; }
 
 /* Agent activity */
+.diagnostics { flex: none; max-height: 45%; overflow: auto; padding: 8px 24px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.diagnostics summary { cursor: pointer; font-weight: 600; }
+.diagnostics p { margin: 5px 0; }
+.process-list { list-style: none; margin: 8px 0; padding: 0; }
+.process-list li { border-left: 2px solid var(--line); padding: 4px 10px; }
+.process-list pre { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity { padding: 4px 24px 24px; display: flex; flex-direction: column; gap: 10px; }
 .activity > * { flex: none; }
 .tool { font-size: 13.5px; color: var(--muted); margin: -3px 0; }
