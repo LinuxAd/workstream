@@ -526,13 +526,14 @@ func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
 		if s.Config.Get().Terminal != config.TerminalHerdr {
 			return nil, s.openTerminal(w.Path, argv)
 		}
-		title := ""
+		title, runID := "", r.PathValue("run")
 		for _, sum := range s.Engine.List() {
-			if sum.ID == r.PathValue("run") {
+			if sum.ID == runID {
 				title = sum.Title
+				break
 			}
 		}
-		return nil, openHerdr(w.Path, title, tab, argv)
+		return nil, openHerdr(w.Path, title, runID, tab, argv)
 	}
 	return nil, errors.New("unknown target")
 }

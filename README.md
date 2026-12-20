@@ -85,7 +85,9 @@ Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] 
 
 ## Terminal
 
-The terminal button on a run opens its folder, so you can look around or run commands yourself. On a Claude Code step, **Take over in terminal** opens the agent's conversation there instead. Both use the app your Mac opens `.command` files with, or [Herdr](https://herdr.dev) if you choose it in Settings. In Herdr, each run gets a space of its own, and an agent you take over opens as a tab in it.
+The terminal button on a run opens its folder, so you can look around or run commands yourself. On a Claude Code step, **Take over in terminal** opens the agent's conversation there instead. Both use the app your Mac opens `.command` files with, or [Herdr](https://herdr.dev) if you choose it in Settings.
+
+With Herdr selected, new runs open their own spaces automatically, with one read-only pane per step. Watch live harness and shell output there, including later attempts in the same pane. Workflows with a `foreach` step skip their own space; the runs they launch still get spaces unless they also orchestrate other runs. Closing a pane doesn't stop the run. **Take over in terminal** still opens a separate tab.
 
 ## Safety
 

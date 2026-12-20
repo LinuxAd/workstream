@@ -55,6 +55,9 @@ type Options struct {
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
 	StartChild func(parent Run, stepID, workflowRef, title string, inputs map[string]string) (runID string, err error)
+	// WatchRun optionally opens a read-only view of a new non-orchestration run.
+	// It runs in the background, after the initial snapshot has been saved.
+	WatchRun func(run Summary, runDir, workspace string)
 }
 
 type Engine struct {
@@ -166,7 +169,24 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	defer e.mu.Unlock()
 	e.runs[id] = r
 	e.advance(r)
+	if e.opt.WatchRun != nil && !orchestrates(w) {
+		sum, dir := r.summary(), e.runDir(id)
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.opt.WatchRun(sum, dir, ws.Path)
+		}()
+	}
 	return nil
+}
+
+func orchestrates(w *workflow.Workflow) bool {
+	for _, step := range w.Steps {
+		if step.Type == workflow.TypeForeach {
+			return true
+		}
+	}
+	return false
 }
 
 // advance starts every step that is ready, then saves and announces the run.
@@ -287,7 +307,6 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 		log, err := e.openLog(r.ID, def.ID, n)
 		var res harness.Result
 		if err == nil {
-			defer log.close()
 			if isAgent {
 				err = e.acquire(ctx, log)
 			}
@@ -304,6 +323,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 					e.release()
 				}
 			}
+			log.close()
 		}
 		e.complete(r, def, n, key, res, err)
 	}()
@@ -686,7 +706,7 @@ func (e *Engine) activityTail(run, step string, attempt int) string {
 	const limit = 12000
 	var text string
 	for n := attempt; n >= 0 && text == ""; n-- {
-		f, err := os.Open(e.eventPath(run, step, n))
+		f, err := os.Open(eventPath(e.runDir(run), step, n))
 		if err != nil {
 			continue
 		}
@@ -1055,12 +1075,12 @@ type eventLog struct {
 // maxEvents stops a runaway command from filling the disk.
 const maxEvents = 20000
 
-func (e *Engine) eventPath(run, step string, attempt int) string {
-	return filepath.Join(e.runDir(run), "events", fmt.Sprintf("%s.%d.jsonl", step, attempt))
+func eventPath(runDir, step string, attempt int) string {
+	return filepath.Join(runDir, "events", fmt.Sprintf("%s.%d.jsonl", step, attempt))
 }
 
 func (e *Engine) openLog(run, step string, attempt int) (*eventLog, error) {
-	f, err := os.Create(e.eventPath(run, step, attempt))
+	f, err := os.Create(eventPath(e.runDir(run), step, attempt))
 	return &eventLog{e: e, f: f, run: run, step: step, attempt: attempt}, err
 }
 
@@ -1099,7 +1119,7 @@ func (e *Engine) Events(run, step string, attempt int) ([]json.RawMessage, error
 		return nil, ErrNotFound
 	}
 	out := []json.RawMessage{}
-	f, err := os.Open(e.eventPath(run, step, attempt))
+	f, err := os.Open(eventPath(e.runDir(run), step, attempt))
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
 	} else if err != nil {

@@ -209,7 +209,9 @@ A built-in Pi harness is the next step if those limits get in the way. `pi --mod
 
 `terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code session.
 
-Herdr is the desktop app, driven through `herdr-app do`. The window is opened or raised first, as it has to be running to answer. Each run has one space, found again by its folder, so nothing needs to be stored and a space the user closes is simply made again. A session opens as a tab. Steps themselves still run as Workstream's own child processes, not inside Herdr.
+With Herdr selected, starting a run creates a separate space named for the run, even when runs share a working folder. Each step gets a read-only output pane; longer workflows are split across tabs, two panes per tab. Panes follow the recorded harness and shell events and step status, including later attempts. Workflows containing a `foreach` step are orchestrators and do not get output spaces; their child runs follow the same rule independently.
+
+Workstream drives the desktop app through `herdr-app do` and opens it in the background if needed. Steps still run as Workstream's own child processes, not inside Herdr. Closing a pane or space does not stop a step; failure to open Herdr does not fail the run. The terminal button selects the run's space if it is present, otherwise it uses a space for the working folder. A Claude Code takeover opens as a separate tab.
 
 ### Security
 

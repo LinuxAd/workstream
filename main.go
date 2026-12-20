@@ -40,6 +40,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "validate" {
 		os.Exit(validate(os.Args[2:]))
 	}
+	if len(os.Args) == 4 && os.Args[1] == "watch-step" {
+		if err := engine.WatchStep(os.Stdout, os.Args[2], os.Args[3]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	port := flag.Int("port", 4400, "port to listen on")
 	noOpen := flag.Bool("no-open", false, "do not open a browser")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -116,6 +122,7 @@ func serve(port int, open bool) error {
 			}
 		},
 		StartChild: s.StartChild,
+		WatchRun:   s.WatchRun,
 	})
 	if err != nil {
 		return err

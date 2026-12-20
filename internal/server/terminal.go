@@ -28,9 +28,8 @@ func findHerdr() (string, error) {
 	return find("herdr-app", "Herdr is not installed. Install it, or choose another terminal in Settings")
 }
 
-// openHerdr shows dir in the Herdr app. Each folder gets one space: opening it
-// again goes back to that space, and a command gets a tab of its own there.
-func openHerdr(dir, title, tab string, argv []string) error {
+// openHerdr uses the run's output space if present, or a shared folder space.
+func openHerdr(dir, title, runID, tab string, argv []string) error {
 	bin, err := findHerdr()
 	if err != nil {
 		return err
@@ -42,6 +41,7 @@ func openHerdr(dir, title, tab string, argv []string) error {
 	var list struct {
 		Spaces []struct {
 			ID      string  `json:"id"`
+			Name    string  `json:"name"`
 			Folder  string  `json:"folder"`
 			Machine *string `json:"machine"`
 		} `json:"spaces"`
@@ -64,18 +64,26 @@ func openHerdr(dir, title, tab string, argv []string) error {
 	if argv != nil {
 		args["argv"] = argv
 	}
-	command := "space.new"
+	command, space := "space.new", ""
 	for _, sp := range list.Spaces {
 		if sp.Folder != dir || sp.Machine != nil {
 			continue
 		}
+		if sp.Name == herdrRunName(title, runID) {
+			space = sp.ID
+			break
+		}
+		if space == "" && !strings.HasPrefix(sp.Name, herdrRunPrefix) {
+			space = sp.ID
+		}
+	}
+	if space != "" {
 		if argv == nil {
-			command, args = "space.select", map[string]any{"id": sp.ID}
+			command, args = "space.select", map[string]any{"id": space}
 		} else {
 			command = "tab.new"
-			args["space"], args["name"] = sp.ID, tab
+			args["space"], args["name"] = space, tab
 		}
-		break
 	}
 	if command == "space.new" {
 		args["name"], args["tab"] = title, tab

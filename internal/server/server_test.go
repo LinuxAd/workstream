@@ -249,7 +249,7 @@ func TestOpenHerdr(t *testing.T) {
 	// The window is not ready the first time it is asked.
 	put("herdr-app", `if [ "$1" = ls ]; then
   [ -e '`+bin+`/ready' ] || { touch '`+bin+`/ready'; exit 1; }
-  echo '{"spaces":[{"id":"far","folder":"/known","machine":"vps"},{"id":"sp1","folder":"/known","machine":null}]}'
+  echo '{"spaces":[{"id":"far","folder":"/known","machine":"vps"},{"id":"other","name":"Workstream · Other (another)","folder":"/known"},{"id":"sp1","folder":"/known","machine":null},{"id":"own","name":"Workstream · My run (run1)","folder":"/watched"}]}'
 else echo "$2 $3" >> '`+log+`'; fi`)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 
@@ -260,10 +260,11 @@ else echo "$2 $3" >> '`+log+`'; fi`)
 	}{
 		{"/new", nil, `space.new {"folder":"/new","name":"My run","tab":"shell"}`},
 		{"/known", nil, `space.select {"id":"sp1"}`},
+		{"/watched", nil, `space.select {"id":"own"}`},
 		{"/known", []string{"claude"}, `tab.new {"argv":["claude"],"folder":"/known","name":"shell","space":"sp1"}`},
 	} {
 		os.Remove(log)
-		if err := openHerdr(c.dir, "My run", "shell", c.argv); err != nil {
+		if err := openHerdr(c.dir, "My run", "run1", "shell", c.argv); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := os.ReadFile(log); strings.TrimSpace(string(got)) != c.want {
@@ -272,7 +273,7 @@ else echo "$2 $3" >> '`+log+`'; fi`)
 	}
 
 	put("herdr-app", `[ "$1" = ls ] && echo '{"spaces":[]}' || { echo '{"error":"no such folder"}'; exit 1; }`)
-	if err := openHerdr("/new", "My run", "shell", nil); err == nil || !strings.Contains(err.Error(), "no such folder") {
+	if err := openHerdr("/new", "My run", "run1", "shell", nil); err == nil || !strings.Contains(err.Error(), "no such folder") {
 		t.Errorf("err = %v", err)
 	}
 }

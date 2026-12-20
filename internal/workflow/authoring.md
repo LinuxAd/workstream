@@ -121,6 +121,8 @@ Loop over a list and trigger another workflow for each item.
 
 The step waits for every triggered run to finish (including any handoffs they pause on) and collects a summary as its output. If a triggered workflow uses a `repo` workspace, it gets its own worktree of the parent run's repo. If any triggered run fails, this step fails. Cancelling the parent run cancels active triggered runs. Nesting is limited to 5 levels.
 
+When Herdr is selected, a workflow containing `foreach` is treated as an orchestrator: only its non-orchestrating descendants get spaces with live step output panes.
+
 ## References
 
 `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}` and `{{workspace}}` work in `prompt`, `message`, `items`, `title` and `with`. `{{item}}` and `{{index}}` work in `title` and `with` inside a `foreach` step. A step can only refer to steps that run before it.
