@@ -176,6 +176,10 @@ func envName(s string) string {
 	return strings.ToUpper(strings.ReplaceAll(s, "-", "_"))
 }
 
+func inputEnv(id string) string       { return "INPUT_" + envName(id) }
+func outputEnv(id string) string      { return "STEP_" + envName(id) + "_OUTPUT" }
+func fieldEnv(step, id string) string { return "STEP_" + envName(step) + "_FIELD_" + envName(id) }
+
 // maxEnvValue keeps long agent output under the kernel's limit on
 // environment size.
 const maxEnvValue = 32 * 1024
@@ -190,14 +194,14 @@ func (v Values) Env() []string {
 		out = append(out, k+"="+strings.ReplaceAll(val, "\x00", ""))
 	}
 	for k, val := range v.Inputs {
-		set("INPUT_"+envName(k), val)
+		set(inputEnv(k), val)
 	}
 	for k, val := range v.Outputs {
-		set("STEP_"+envName(k)+"_OUTPUT", val)
+		set(outputEnv(k), val)
 	}
 	for step, fields := range v.Fields {
 		for k, val := range fields {
-			set("STEP_"+envName(step)+"_FIELD_"+envName(k), val)
+			set(fieldEnv(step, k), val)
 		}
 	}
 	return out

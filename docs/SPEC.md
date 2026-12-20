@@ -114,7 +114,7 @@ steps:
 - **Order.** `needs` lists the steps that must finish first. If omitted, a step follows the one above it. `needs: []` starts immediately. Steps whose needs are met run in parallel.
 - **Passing work on.** An agent step automatically receives the final message of each step it directly follows, looking through handoffs and skipped steps. `{{steps.<id>.output}}` reaches further back.
 - **Templates.** `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}`, `{{workspace}}`. An unknown reference is a validation error.
-- **No templates in shell steps.** Values arrive as environment variables (`INPUT_X`, `STEP_X_OUTPUT`, `STEP_X_FIELD_Y`). Splicing agent output into a shell command would be an injection hole.
+- **No templates in shell steps.** Values arrive as environment variables (`INPUT_X`, `STEP_X_OUTPUT`, `STEP_X_FIELD_Y`). Splicing agent output into a shell command would be an injection hole. Workflow validation rejects duplicate exported variable names after normalising IDs.
 - **Conditions.** `when: inputs.pr`, `when: inputs.kind == api` or `!=`. A false condition skips the step, and later steps carry on.
 - **Agent settings.** `harness`, `model`, `effort`, `permissions`, `timeout_minutes` (default 60), `budget_usd`, `session`, `produces`, `verdict`.
 - **`session: <step>`** continues a copy of an earlier step's conversation instead of starting fresh, provided the latest applicable session belongs to the same harness. Otherwise it receives the earlier output as context.

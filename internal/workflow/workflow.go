@@ -354,8 +354,24 @@ func (w *Workflow) validate() []Issue {
 		return issues
 	}
 
+	exported := map[string]string{}
+	checkExport := func(step, name, declaration string) {
+		if prior, ok := exported[name]; ok {
+			add(step, "%s and %s both export %s", prior, declaration, name)
+		} else {
+			exported[name] = declaration
+		}
+	}
+	for _, f := range w.Inputs {
+		checkExport("", inputEnv(f.ID), fmt.Sprintf("input %q", f.ID))
+	}
 	for i := range w.Steps {
-		w.validateStep(&w.Steps[i], add)
+		s := &w.Steps[i]
+		w.validateStep(s, add)
+		checkExport(s.ID, outputEnv(s.ID), fmt.Sprintf("output of step %q", s.ID))
+		for _, f := range s.Fields {
+			checkExport(s.ID, fieldEnv(s.ID, f.ID), fmt.Sprintf("field %q of step %q", f.ID, s.ID))
+		}
 	}
 	return issues
 }

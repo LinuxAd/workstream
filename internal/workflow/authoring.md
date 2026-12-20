@@ -104,7 +104,7 @@ When a person continues a failed or cancelled agent, they can override its harne
 | `run` | Required. Runs with `bash -c`. A non-zero exit is a failure |
 | `on_fail` | Send the output back to an agent to fix: `{ retry: build, max: 3 }`. That step and everything after it runs again |
 
-`{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. Ids are upper-cased and `-` becomes `_`.
+`{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. Ids are upper-cased and `-` becomes `_`. A workflow is invalid if distinct declarations produce the same full environment variable name.
 
 ## Handoffs
 
