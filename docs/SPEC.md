@@ -258,7 +258,7 @@ workstream cancel <run>
 
 ### Terminals
 
-`terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code or Pi session.
+`terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code or Pi session. System terminal launches use separate private scripts that remove themselves when executed.
 
 With Herdr selected, starting a run creates a separate space named for the run, even when runs share a working folder. Each step gets a read-only output pane; longer workflows are split across tabs, two panes per tab. Panes follow the recorded harness and shell events and step status, including later attempts. Workflows containing a `foreach` step are orchestrators and do not get output spaces; their child runs follow the same rule independently.
 

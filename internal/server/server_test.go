@@ -896,7 +896,7 @@ steps:
 
 	testAPI(t, h, "POST", path, take("work", 0), 200)
 	got, _ := os.ReadFile(log)
-	if !strings.Contains(string(got), "exec pi --session s1\n") {
+	if !strings.Contains(string(got), "exec 'pi' '--session' 's1'\n") {
 		t.Errorf("system terminal ran %q", got)
 	}
 

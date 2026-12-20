@@ -6,22 +6,45 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
 // openTerminal opens a .command file, which macOS runs in the user's terminal.
 func (s *Server) openTerminal(dir string, argv []string) error {
-	line := `exec "$SHELL" -l`
-	if argv != nil {
-		line = "exec " + strings.Join(argv, " ")
-	}
-	p := filepath.Join(s.Config.Home, "open.command")
-	if err := os.WriteFile(p, []byte("#!/bin/bash -l\ncd "+shellQuote(dir)+" && "+line+"\n"), 0o700); err != nil {
+	p, err := terminalScript(s.Config.Home, dir, argv)
+	if err != nil {
 		return err
 	}
-	return run(exec.Command(opener(), p))
+	if err := run(exec.Command(opener(), p)); err != nil {
+		os.Remove(p)
+		return err
+	}
+	return nil
+}
+
+func terminalScript(home, dir string, argv []string) (string, error) {
+	line := `exec "$SHELL" -l`
+	if len(argv) != 0 {
+		quoted := make([]string, len(argv))
+		for i, arg := range argv {
+			quoted[i] = shellQuote(arg)
+		}
+		line = "exec " + strings.Join(quoted, " ")
+	}
+	f, err := os.CreateTemp(home, "open-*.command")
+	if err != nil {
+		return "", err
+	}
+	p := f.Name()
+	// The opener can return before Terminal reads the file. Remove it from
+	// inside the script, once bash has opened it.
+	_, writeErr := fmt.Fprintf(f, "#!/bin/bash -l\n/bin/rm -f -- %s\ncd -- %s && %s\n", shellQuote(p), shellQuote(dir), line)
+	if err := errors.Join(writeErr, f.Chmod(0o700), f.Close()); err != nil {
+		os.Remove(p)
+		return "", err
+	}
+	return p, nil
 }
 
 func findHerdr() (string, error) {
