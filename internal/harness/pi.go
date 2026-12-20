@@ -1,0 +1,210 @@
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Pi runs the Pi coding agent in JSON mode.
+type Pi struct {
+	Bin string
+	// Models maps the names workflows use, such as "opus", to Pi's
+	// provider/model form.
+	Models map[string]string
+}
+
+func (p Pi) Resumes() bool { return true }
+
+func (p Pi) args(req Request) []string {
+	a := []string{"--mode", "json"}
+	if req.Permissions == "read" {
+		a = append(a, "--tools", "read,grep,find,ls", "--no-mcp")
+	}
+	if req.System != "" {
+		a = append(a, "--append-system-prompt", req.System)
+	}
+	if m := p.model(req.Model); m != "" {
+		a = append(a, "--model", m)
+	}
+	if req.Effort != "" {
+		a = append(a, "--thinking", req.Effort)
+	}
+	if req.SessionID != "" {
+		if req.Fork {
+			a = append(a, "--fork", req.SessionID)
+		} else {
+			a = append(a, "--session", req.SessionID)
+		}
+	}
+	return a
+}
+
+// model returns Pi's name for a workflow's model, or "" when there is none.
+// The Claude shorthands only mean something to Pi through a mapping: left to
+// Pi they could resolve to a provider nobody chose. Any other name is a Pi
+// model id someone typed, and Pi reports it if it is invalid.
+func (p Pi) model(name string) string {
+	name = strings.TrimSpace(name)
+	if m := strings.TrimSpace(p.Models[name]); m != "" {
+		return m
+	}
+	switch name {
+	case "haiku", "sonnet", "opus":
+		return ""
+	}
+	return name
+}
+
+func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
+	if strings.TrimSpace(req.Model) != "" && p.model(req.Model) == "" {
+		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("Pi has no model mapped to %q, so it uses its own default", strings.TrimSpace(req.Model))})
+	}
+	s := &piStream{dir: req.Dir, emit: emit}
+	err := Exec(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine)
+	res, serr := s.result()
+	switch {
+	case ctx.Err() != nil:
+		return res, err
+	case serr != nil && !errors.Is(serr, errPiNoResult):
+		return res, serr
+	case serr != nil && len(s.stderr) > 0:
+		return res, errors.New(strings.Join(s.stderr, "\n"))
+	case err != nil:
+		return res, fmt.Errorf("Pi stopped unexpectedly: %w", err)
+	}
+	return res, serr
+}
+
+var errPiNoResult = errors.New("Pi exited without giving a result")
+
+// piTools maps Pi's tool names to the ones the UI knows how to show.
+var piTools = map[string]string{
+	"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "grep": "Grep",
+	"find": "Glob", "web_search": "WebSearch", "fetch_content": "WebFetch",
+}
+
+type piLine struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"` // session header
+	Message struct {
+		Role         string          `json:"role"`
+		Content      json.RawMessage `json:"content"`
+		StopReason   string          `json:"stopReason"`
+		ErrorMessage string          `json:"errorMessage"`
+		Usage        struct {
+			Cost struct {
+				Total float64 `json:"total"`
+			} `json:"cost"`
+		} `json:"usage"`
+		ToolCallID string `json:"toolCallId"`
+		IsError    bool   `json:"isError"`
+	} `json:"message"`
+}
+
+type piBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// piStream turns Pi's JSON event stream into Events and a Result.
+type piStream struct {
+	dir  string
+	emit func(Event)
+
+	header    string // session id from the header, held until Pi has answered
+	sessionID string // set once announced
+	cost      float64
+	turns     int
+	last      *piLine // the last assistant message
+	lastText  string
+	stderr    []string
+}
+
+func (s *piStream) stderrLine(line string) {
+	if strings.TrimSpace(line) != "" {
+		s.stderr = append(s.stderr, line)
+		s.emit(Event{Kind: KindNotice, Text: line})
+	}
+}
+
+func (s *piStream) line(line string) {
+	var l piLine
+	if json.Unmarshal([]byte(line), &l) != nil {
+		if strings.TrimSpace(line) != "" {
+			s.emit(Event{Kind: KindNotice, Text: line})
+		}
+		return
+	}
+	switch l.Type {
+	case "session":
+		s.header = l.ID
+	case "message_end": // message_update is per token, and is not recorded
+		switch l.Message.Role {
+		case "assistant":
+			s.assistant(l)
+		case "toolResult":
+			s.emit(Event{Kind: KindToolResult, CallID: l.Message.ToolCallID, Detail: clip(resultText(l.Message.Content), 6000), Failed: l.Message.IsError})
+		}
+	}
+}
+
+func (s *piStream) assistant(l piLine) {
+	// Pi may not have saved the session before it answers, and the engine
+	// falls back to a full handover when there is no id.
+	if s.sessionID == "" && s.header != "" {
+		s.sessionID = s.header
+		s.emit(Event{Kind: KindSession, Text: s.sessionID})
+	}
+	s.cost += l.Message.Usage.Cost.Total
+	s.turns++
+	s.last = &l
+	s.lastText = ""
+
+	var bs []piBlock
+	json.Unmarshal(l.Message.Content, &bs)
+	var texts []string
+	for _, b := range bs {
+		switch b.Type {
+		case "text":
+			if strings.TrimSpace(b.Text) != "" {
+				texts = append(texts, b.Text)
+				s.emit(Event{Kind: KindText, Text: b.Text})
+			}
+		case "toolCall":
+			tool := b.Name
+			if n, ok := piTools[tool]; ok {
+				tool = n
+			}
+			s.emit(Event{Kind: KindTool, Tool: tool, CallID: b.ID, Text: summarise(tool, b.Arguments, s.dir), Detail: detail(tool, b.Arguments)})
+		}
+	}
+	s.lastText = strings.TrimSpace(strings.Join(texts, "\n"))
+}
+
+// result reports what the stream amounted to. Pi exits 0 on a model error, so
+// only the last assistant message says whether the step failed: an error can be
+// followed by an automatic retry.
+func (s *piStream) result() (Result, error) {
+	res := Result{SessionID: s.sessionID, CostUSD: s.cost, Turns: s.turns, Output: s.lastText}
+	if s.last == nil {
+		return res, errPiNoResult
+	}
+	switch s.last.Message.StopReason {
+	case "error":
+		if m := s.last.Message.ErrorMessage; m != "" {
+			return res, errors.New(m)
+		}
+		return res, errors.New("Pi reported an error")
+	case "aborted":
+		return res, errors.New("Pi stopped before it finished")
+	case "length":
+		return res, errors.New("The model reached its output limit")
+	}
+	return res, nil
+}

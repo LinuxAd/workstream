@@ -748,7 +748,7 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)
 	}
 	if name == "pi" {
-		return harness.Pi{Argv: h.Command}, nil
+		return harness.PiCommand{Argv: h.Command}, nil
 	}
 	return harness.Command{Argv: h.Command}, nil
 }

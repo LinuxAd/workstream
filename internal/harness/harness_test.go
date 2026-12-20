@@ -90,7 +90,7 @@ func TestCommandHarness(t *testing.T) {
 	}
 }
 
-func TestPiModel(t *testing.T) {
+func TestPiCommandModel(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		model string
@@ -104,7 +104,7 @@ func TestPiModel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := script(t, `printf '%s\n' "$@" > args.txt`)
-			_, err := Pi{Argv: append([]string{bin}, tc.args...)}.Run(context.Background(), Request{Dir: dir, Prompt: "P", Model: tc.model}, func(Event) {})
+			_, err := PiCommand{Argv: append([]string{bin}, tc.args...)}.Run(context.Background(), Request{Dir: dir, Prompt: "P", Model: tc.model}, func(Event) {})
 			if err != nil {
 				t.Fatal(err)
 			}

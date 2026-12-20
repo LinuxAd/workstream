@@ -229,10 +229,26 @@ func detail(tool string, input json.RawMessage) string {
 	case "Write":
 		return clip(str("content"), 6000)
 	case "Edit":
-		return clip(prefixLines("- ", str("old_string"))+"\n"+prefixLines("+ ", str("new_string")), 6000)
+		if edits, ok := m["edits"].([]any); ok { // Pi
+			var diffs []string
+			for _, e := range edits {
+				if em, ok := e.(map[string]any); ok {
+					oldText, _ := em["oldText"].(string)
+					newText, _ := em["newText"].(string)
+					diffs = append(diffs, diff(oldText, newText))
+				}
+			}
+			return clip(strings.Join(diffs, "\n"), 6000)
+		}
+		return clip(diff(str("old_string"), str("new_string")), 6000)
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
 	return clip(string(b), 6000)
+}
+
+// diff shows an edit as removed and added lines.
+func diff(oldText, newText string) string {
+	return prefixLines("- ", oldText) + "\n" + prefixLines("+ ", newText)
 }
 
 func prefixLines(p, s string) string {
