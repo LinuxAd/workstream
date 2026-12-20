@@ -420,15 +420,16 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 	dir, env := r.Workspace.Path, r.values().Env()
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
 		var mu sync.Mutex
-		var out strings.Builder
+		out := harness.OutputTail{Limit: 16000}
 		line := func(l string) {
 			mu.Lock()
 			defer mu.Unlock()
-			out.WriteString(l + "\n")
+			out.Add(l)
+			out.Add("\n")
 			emit(harness.Event{Kind: harness.KindText, Text: l})
 		}
 		err := harness.Exec(ctx, dir, env, []string{"bash", "-c", def.Run}, "", line, line)
-		res := harness.Result{Output: tail(strings.TrimSpace(out.String()), 16000)}
+		res := harness.Result{Output: strings.TrimSpace(out.String())}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			err = fmt.Errorf("%w: the command exited with code %d", errCheck, exit.ExitCode())
@@ -1157,10 +1158,22 @@ type eventLog struct {
 	step    string
 	attempt int
 	seq     int
+	bytes   int
+	full    bool
 }
 
-// maxEvents stops a runaway command from filling the disk.
+// Bound both the number of events and the total recorded bytes per attempt.
 const maxEvents = 20000
+const maxEventLogBytes = 16 * 1024 * 1024
+const maxEventField = 16 * 1024
+
+func limitEventField(s string) string {
+	const suffix = " [truncated]"
+	if len(s) > maxEventField {
+		return s[:maxEventField-len(suffix)] + suffix
+	}
+	return s
+}
 
 func eventPath(runDir, step string, attempt int) string {
 	return filepath.Join(runDir, "events", fmt.Sprintf("%s.%d.jsonl", step, attempt))
@@ -1174,15 +1187,20 @@ func (e *Engine) openLog(run, step string, attempt int) (*eventLog, error) {
 func (l *eventLog) emit(ev harness.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.f == nil || l.seq >= maxEvents {
+	if l.f == nil || l.full {
 		return
 	}
 	l.seq++
 	ev.Seq, ev.At = l.seq, time.Now()
-	if l.seq == maxEvents {
-		ev = harness.Event{Seq: l.seq, At: ev.At, Kind: harness.KindNotice, Text: "Too much output. The rest is not recorded."}
-	}
+	ev.Text, ev.Detail = limitEventField(ev.Text), limitEventField(ev.Detail)
+	ev.Tool, ev.CallID = limitEventField(ev.Tool), limitEventField(ev.CallID)
 	b, _ := json.Marshal(ev)
+	if l.seq == maxEvents || l.bytes+len(b)+1 > maxEventLogBytes {
+		l.full = true
+		ev = harness.Event{Seq: l.seq, At: ev.At, Kind: harness.KindNotice, Text: "Too much output. The rest is not recorded."}
+		b, _ = json.Marshal(ev)
+	}
+	l.bytes += len(b) + 1
 	if _, err := l.f.Write(append(b, '\n')); err != nil {
 		log.Printf("could not record an event: %v", err)
 	}

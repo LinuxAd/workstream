@@ -63,15 +63,17 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("Pi has no model mapped to %q, so it uses its own default", strings.TrimSpace(req.Model))})
 	}
 	s := &piStream{dir: req.Dir, emit: emit}
-	err := Exec(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine)
+	err := execOutput(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
 	res, serr := s.result()
 	switch {
 	case ctx.Err() != nil:
 		return res, err
+	case errors.Is(err, errOversizedRecord):
+		return res, err
 	case serr != nil && !errors.Is(serr, errPiNoResult):
 		return res, serr
-	case serr != nil && len(s.stderr) > 0:
-		return res, errors.New(strings.Join(s.stderr, "\n"))
+	case serr != nil && s.stderr.String() != "":
+		return res, errors.New(strings.TrimSpace(s.stderr.String()))
 	case err != nil:
 		return res, fmt.Errorf("Pi stopped unexpectedly: %w", err)
 	}
@@ -123,12 +125,13 @@ type piStream struct {
 	turns     int
 	last      *piLine // the last assistant message
 	lastText  string
-	stderr    []string
+	stderr    OutputTail
 }
 
 func (s *piStream) stderrLine(line string) {
 	if strings.TrimSpace(line) != "" {
-		s.stderr = append(s.stderr, line)
+		s.stderr.Limit = maxTextLine
+		s.stderr.Add(line + "\n")
 		s.emit(Event{Kind: KindNotice, Text: line})
 	}
 }

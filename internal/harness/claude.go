@@ -90,9 +90,9 @@ type claudeBlock struct {
 func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
 	var res Result
 	var final *claudeLine
-	var stderr []string
+	stderr := OutputTail{Limit: maxTextLine}
 
-	err := Exec(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt,
+	err := execOutput(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt,
 		func(line string) {
 			var l claudeLine
 			if json.Unmarshal([]byte(line), &l) != nil {
@@ -118,9 +118,9 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		},
 		func(line string) {
 			if strings.TrimSpace(line) != "" {
-				stderr = append(stderr, line)
+				stderr.Add(line + "\n")
 			}
-		})
+		}, true)
 
 	if final != nil {
 		res.Output = strings.TrimSpace(final.Result)
@@ -133,10 +133,12 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 	switch {
 	case ctx.Err() != nil:
 		return res, err
+	case errors.Is(err, errOversizedRecord):
+		return res, err
 	case final != nil && final.IsError:
 		return res, errors.New(failure(final))
-	case final == nil && len(stderr) > 0:
-		return res, errors.New(strings.Join(stderr, "\n"))
+	case final == nil && stderr.String() != "":
+		return res, errors.New(strings.TrimSpace(stderr.String()))
 	case err != nil:
 		return res, fmt.Errorf("Claude Code stopped unexpectedly: %w", err)
 	case final == nil:

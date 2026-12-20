@@ -82,28 +82,45 @@ func TakeOver(name, session string) []string {
 	return nil
 }
 
-// lineWriter calls fn for each complete line written to it.
+const maxRecord = 1024 * 1024
+const maxTextLine = 16 * 1024
+
+var errOversizedRecord = fmt.Errorf("structured harness output exceeded %d bytes on one line", maxRecord)
+
+// lineWriter bounds incomplete lines, even when a subprocess never emits a
+// newline. Structured records are never delivered in truncated form.
 type lineWriter struct {
-	buf bytes.Buffer
-	fn  func(string)
+	line              OutputTail
+	fn                func(string)
+	strict, oversized bool
 }
 
 func (l *lineWriter) Write(p []byte) (int, error) {
-	l.buf.Write(p)
-	for {
-		i := bytes.IndexByte(l.buf.Bytes(), '\n')
-		if i < 0 {
-			return len(p), nil
+	n := len(p)
+	for len(p) > 0 {
+		part, rest, found := bytes.Cut(p, []byte{'\n'})
+		l.line.Add(string(part))
+		if found {
+			l.finishLine()
 		}
-		line := string(l.buf.Next(i + 1))
-		l.fn(strings.TrimRight(line, "\r\n"))
+		p = rest
 	}
+	return n, nil
+}
+
+func (l *lineWriter) finishLine() {
+	if l.strict && l.line.Truncated {
+		l.oversized = true
+	} else {
+		l.fn(strings.TrimRight(l.line.String(), "\r"))
+	}
+	l.line.data = l.line.data[:0]
+	l.line.Truncated = false
 }
 
 func (l *lineWriter) flush() {
-	if l.buf.Len() > 0 {
-		l.fn(l.buf.String())
-		l.buf.Reset()
+	if len(l.line.data) != 0 {
+		l.finishLine()
 	}
 }
 
@@ -118,6 +135,10 @@ func WithProcess(ctx context.Context, report func(int)) context.Context {
 // Exec runs a command in its own process group, passing on output by line.
 // When ctx ends, or the command exits, the whole group is stopped.
 func Exec(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string)) error {
+	return execOutput(ctx, dir, env, argv, stdin, stdout, stderr, false)
+}
+
+func execOutput(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string), structured bool) error {
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return err
 	}
@@ -130,7 +151,10 @@ func Exec(ctx context.Context, dir string, env, argv []string, stdin string, std
 	cmd.Dir = dir
 	cmd.Env = append(cleanEnv(), env...)
 	cmd.Stdin = strings.NewReader(stdin)
-	out, errw := &lineWriter{fn: stdout}, &lineWriter{fn: stderr}
+	out, errw := &lineWriter{fn: stdout, line: OutputTail{Limit: maxTextLine}}, &lineWriter{fn: stderr, line: OutputTail{Limit: maxTextLine}}
+	if structured {
+		out.strict, out.line.Limit = true, maxRecord
+	}
 	cmd.Stdout, cmd.Stderr = out, errw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
@@ -149,6 +173,9 @@ func Exec(ctx context.Context, dir string, env, argv []string, stdin string, std
 	errw.flush()
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+	if out.oversized {
+		return errOversizedRecord
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return nil // the command succeeded but left a child holding its output open
@@ -209,11 +236,12 @@ func (c Command) Run(ctx context.Context, req Request, emit func(Event)) (Result
 		a = strings.ReplaceAll(a, "{{model}}", req.Model)
 		argv[i] = strings.ReplaceAll(a, "{{prompt}}", prompt)
 	}
-	var out []string
+	out := OutputTail{Limit: 256 * 1024}
 	var lastErr string
 	err := Exec(ctx, req.Dir, req.Env, argv, stdin,
 		func(l string) {
-			out = append(out, l)
+			out.Add(l)
+			out.Add("\n")
 			emit(Event{Kind: KindText, Text: l})
 		},
 		func(l string) {
@@ -222,7 +250,7 @@ func (c Command) Run(ctx context.Context, req Request, emit func(Event)) (Result
 				emit(Event{Kind: KindNotice, Text: l})
 			}
 		})
-	res := Result{Output: strings.TrimSpace(strings.Join(out, "\n"))}
+	res := Result{Output: strings.TrimSpace(out.String())}
 	if err != nil && lastErr != "" && ctx.Err() == nil {
 		err = fmt.Errorf("%w: %s", err, lastErr)
 	}
