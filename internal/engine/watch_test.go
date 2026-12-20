@@ -76,7 +76,7 @@ func TestStepWatchFollowsAttemptsAndPartialWrites(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot(`{"steps":{"step":{"status":"running","attempts":[{}]}}}`)
+	snapshot(`{"workflow":{"steps":[{"id":"step","type":"agent"}]},"steps":{"step":{"status":"running","attempts":[{}]}}}`)
 	path := eventPath(dir, "step", 0)
 	first := `{"kind":"text","text":"hello\u001b"}` + "\n" + `{"kind":"session","text":"hidden"}` + "\n"
 	partial := `{"kind":"text","text":"more"}`
@@ -86,7 +86,7 @@ func TestStepWatchFollowsAttemptsAndPartialWrites(t *testing.T) {
 		t.Fatalf("unexpected output: %q", &out)
 	}
 	write(path, first+partial+"\n")
-	snapshot(`{"steps":{"step":{"status":"waiting","question":"Ready?","attempts":[{},{}]}}}`)
+	snapshot(`{"workflow":{"steps":[{"id":"step","type":"agent"}]},"steps":{"step":{"status":"waiting","question":"Ready?","attempts":[{},{}]}}}`)
 	write(eventPath(dir, "step", 1), `{"kind":"text","text":"second"}`+"\n")
 	refresh()
 	refresh()
@@ -94,5 +94,92 @@ func TestStepWatchFollowsAttemptsAndPartialWrites(t *testing.T) {
 		if strings.Count(out.String(), text) != 1 {
 			t.Errorf("expected %q once in %q", text, &out)
 		}
+	}
+}
+
+func TestWatchStepBanner(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "20261220-100000-abc123")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := stepWatch{out: &out, dir: runDir, id: "review"}
+	snapshot := func(def, state string) {
+		t.Helper()
+		data := `{"inputs":{"topic":"cats"},"workflow":{"steps":[{"id":"review",` + def + `}]},"steps":{"review":` + state + `}}`
+		tmp := filepath.Join(runDir, "tmp")
+		if err := os.WriteFile(tmp, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, filepath.Join(runDir, "run.json")); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.refresh(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const orange = "\x1b[38;5;208m"
+	const turn = orange + "Your turn:"
+	count := func(text string) int { return strings.Count(out.String(), text) }
+
+	snapshot(`"type":"agent"`, `{"status":"running","attempts":[{}]}`)
+	if count(orange) != 0 {
+		t.Fatalf("a running step has no banner: %q", &out)
+	}
+
+	snapshot(`"type":"agent"`, `{"status":"waiting","question":"Which colour?\u001b]52;c;eA==\u0007","attempts":[{}]}`)
+	snapshot(`"type":"agent"`, `{"status":"waiting","question":"Which colour?\u001b]52;c;eA==\u0007","attempts":[{}]}`)
+	if count(turn) != 1 || count(`workstream answer 20261220-100000-abc123 review "..."`) != 1 {
+		t.Errorf("want one banner with the answer command: %q", &out)
+	}
+	if !strings.Contains(out.String(), "Which colour?") || strings.Contains(out.String(), "\x1b]52") || strings.Contains(out.String(), "\a") {
+		t.Errorf("the question must be shown, without control characters: %q", &out)
+	}
+	if strings.Contains(out.String(), "workstream approve") {
+		t.Errorf("an agent question is answered, not approved: %q", &out)
+	}
+
+	// The same question after another attempt asks for a new answer.
+	snapshot(`"type":"agent"`, `{"status":"waiting","question":"Which colour?\u001b]52;c;eA==\u0007","attempts":[{},{}]}`)
+	if count(turn) != 2 {
+		t.Errorf("a new attempt shows the banner again: %q", &out)
+	}
+	snapshot(`"type":"agent"`, `{"status":"waiting","question":"And the size?","attempts":[{},{}]}`)
+	if count(turn) != 3 || !strings.Contains(out.String(), "And the size?") {
+		t.Errorf("a new question shows the banner again: %q", &out)
+	}
+
+	before := count(turn)
+	snapshot(`"type":"handoff","revise":"make","message":"Look at {{inputs.topic}}"`, `{"status":"waiting","attempts":[]}`)
+	if count(turn) != before+1 {
+		t.Errorf("a handoff shows a banner: %q", &out)
+	}
+	for _, want := range []string{
+		"Look at cats",
+		`workstream approve 20261220-100000-abc123 review`,
+		`workstream revise 20261220-100000-abc123 review "..."`,
+	} {
+		if count(want) != 1 {
+			t.Errorf("want %q once in %q", want, &out)
+		}
+	}
+}
+
+func TestWatchStepBannerOffersRevisionOnlyWhereThereIsSomewhereToSendWork(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "r1")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"workflow":{"steps":[{"id":"ok","type":"handoff"}]},"steps":{"ok":{"status":"waiting","attempts":[]}}}`
+	if err := os.WriteFile(filepath.Join(runDir, "run.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := stepWatch{out: &out, dir: runDir, id: "ok"}
+	if err := w.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "workstream approve r1 ok") || strings.Contains(out.String(), "revise") {
+		t.Errorf("got %q", &out)
 	}
 }

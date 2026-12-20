@@ -107,6 +107,22 @@ The terminal button on a run opens its folder, so you can look around or run com
 
 With Herdr selected, new runs open their own spaces automatically, with one read-only pane per step. Watch live harness and shell output there, including later attempts in the same pane. Workflows with a `foreach` step skip their own space; the runs they launch still get spaces unless they also orchestrate other runs. Closing a pane doesn't stop the run. **Take over in terminal** still opens a separate tab.
 
+## Command line
+
+With the app running, answer questions and approve handoffs from a terminal, or start runs from a script:
+
+```sh
+workstream runs --needs-you            # what is waiting, and at which step
+workstream show <run>                  # steps, and what a waiting step asks
+workstream start src/add-feature --repo . --input task="Add a --version flag"
+workstream answer <run> <step> blue    # a message needs no quotes
+workstream approve <run> <step> looks good
+workstream revise <run> <step> make it shorter
+workstream cancel <run>
+```
+
+A `<run>` is its id, or the start or end of it that no other run shares. `runs` and `show` take `--json` for the app's own JSON. The commands use `http://127.0.0.1:4400`; set `WORKSTREAM_URL` for a copy on another port. They exit 1 with one line if the app is not running or refuses, and 2 if used wrongly. A handoff that asks for form values must be approved on the page. In a [Herdr](https://herdr.dev) step pane, an orange banner shows the question and the command to reply with.
+
 ## Safety
 
 - The server listens on 127.0.0.1 only, and rejects requests from other sites.

@@ -13,13 +13,14 @@ import (
 	"unicode"
 
 	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/multi-tasker/internal/workflow"
 )
 
 // WatchStep mirrors saved events into a terminal. It follows the same step
 // across attempts and across Workstream restarts, until closed or deleted.
 func WatchStep(out io.Writer, dir, id string) error {
 	w := stepWatch{out: out, dir: dir, id: id}
-	fmt.Fprintf(out, "Workstream · %s\n", terminalText(id))
+	fmt.Fprintf(out, "Workstream · %s\n", TerminalText(id))
 	for {
 		if err := w.refresh(); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -39,6 +40,8 @@ type stepWatch struct {
 	attempts    int
 	status      string
 	shownStatus string
+	banner      string // what a waiting step asks of a person, with how to reply
+	shownBanner string
 	attempt     int
 	offset      int64
 	heading     bool
@@ -56,18 +59,11 @@ func (w *stepWatch) refresh() error {
 	}
 	// The engine atomically replaces the snapshot when state changes.
 	if w.snapshot == nil || !os.SameFile(w.snapshot, info) || !w.snapshot.ModTime().Equal(info.ModTime()) {
-		var snap struct {
-			Steps map[string]struct {
-				Status   Status
-				Error    string
-				Question string
-				Attempts []json.RawMessage
-			}
-		}
-		if err := json.NewDecoder(f).Decode(&snap); err != nil {
+		var run Run
+		if err := json.NewDecoder(f).Decode(&run); err != nil {
 			return err
 		}
-		step, ok := snap.Steps[w.id]
+		step, ok := run.Steps[w.id]
 		if !ok {
 			return fmt.Errorf("unknown step %q", w.id)
 		}
@@ -77,6 +73,10 @@ func (w *stepWatch) refresh() error {
 			if message != "" {
 				w.status += ": " + message
 			}
+		}
+		w.banner = ""
+		if step.Status == Waiting {
+			w.banner = banner(filepath.Base(w.dir), run.Workflow.Step(w.id), run.Ask(w.id))
 		}
 		w.snapshot = info
 	}
@@ -95,10 +95,49 @@ func (w *stepWatch) refresh() error {
 		w.offset, w.heading = 0, false
 	}
 	if w.status != w.shownStatus {
-		fmt.Fprintf(w.out, "[Workstream] %s\n", terminalText(w.status))
+		fmt.Fprintf(w.out, "[Workstream] %s\n", TerminalText(w.status))
 		w.shownStatus = w.status
 	}
+	// A new question or attempt is a new turn, even if the words are the same.
+	if key := fmt.Sprintf("%d %s", w.attempts, w.banner); w.banner != "" && key != w.shownBanner {
+		fmt.Fprint(w.out, w.banner)
+		w.shownBanner = key
+	}
 	return nil
+}
+
+// orange is the colour of "your turn", used for nothing else.
+const orange, plain = "\x1b[38;5;208m", "\x1b[0m"
+
+// banner says what a waiting step needs and which commands answer it. The
+// commands can be pasted as they are, apart from the quoted placeholder.
+func banner(run string, def *workflow.Step, ask string) string {
+	var b strings.Builder
+	rule := orange + strings.Repeat("─", 40) + plain + "\n"
+	b.WriteString("\n" + rule)
+	agent := def.Type == workflow.TypeAgent
+	need := "is waiting for you"
+	if agent {
+		need = "has a question"
+	}
+	fmt.Fprintf(&b, "%sYour turn:%s %s %s\n", orange, plain, def.ID, need)
+	if ask != "" {
+		fmt.Fprintf(&b, "\n%s\n", TerminalText(ask))
+	}
+	b.WriteString("\n")
+	command := func(verb, placeholder string) {
+		fmt.Fprintf(&b, "  workstream %s %s %s%s\n", verb, run, def.ID, placeholder)
+	}
+	if agent {
+		command("answer", ` "..."`)
+	} else {
+		command("approve", "")
+		if def.Revise != "" {
+			command("revise", ` "..."`)
+		}
+	}
+	b.WriteString(rule)
+	return b.String()
 }
 
 func (w *stepWatch) readEvents() error {
@@ -129,17 +168,18 @@ func (w *stepWatch) readEvents() error {
 			if ev.Tool != "" {
 				label += ": " + ev.Tool
 			}
-			fmt.Fprintf(w.out, "[%s] ", terminalText(label))
+			fmt.Fprintf(w.out, "[%s] ", TerminalText(label))
 		}
-		fmt.Fprintln(w.out, terminalText(ev.Text))
+		fmt.Fprintln(w.out, TerminalText(ev.Text))
 		if ev.Detail != "" {
-			fmt.Fprintln(w.out, terminalText(ev.Detail))
+			fmt.Fprintln(w.out, TerminalText(ev.Detail))
 		}
 	}
 }
 
-// Output is data, not terminal instructions (for example OSC clipboard writes).
-func terminalText(text string) string {
+// TerminalText strips control characters. Output is data, not terminal
+// instructions (for example OSC clipboard writes).
+func TerminalText(text string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1

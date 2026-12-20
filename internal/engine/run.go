@@ -196,6 +196,15 @@ func (r *Run) values() workflow.Values {
 	return v
 }
 
+// Ask is what a waiting step asks of a person: an agent's question, or a
+// handoff's message with its references filled in.
+func (r *Run) Ask(id string) string {
+	if q := r.Steps[id].Question; q != "" {
+		return q
+	}
+	return r.values().Render(r.Workflow.Step(id).Message)
+}
+
 // Summary is what lists need to know about a run.
 type Summary struct {
 	ID          string        `json:"id"`

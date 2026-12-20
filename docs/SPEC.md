@@ -221,13 +221,31 @@ Pi is built in: `pi --mode json`, with the prompt on stdin and Workstream's inst
 
 A command named `pi` in `harnesses` replaces the built-in harness, so a setup someone made for themselves does not change silently **(call)**. It runs like any other command, except that an effective model is added as `--model <model>` if the command has no `{{model}}`. The one exception is exactly `[pi, -p]`, which Settings used to suggest: it is dropped when the settings are loaded, and the next save removes it from the file.
 
+### Command line
+
+`workstream runs`, `show`, `start`, `approve`, `revise`, `answer` and `cancel` do from a terminal what the page does, so a person (or a tool) can run and unblock workflows without a browser. They are a thin client of the HTTP API above, with no endpoints of their own, and need the app to be running. They talk to `http://127.0.0.1:4400`, or `$WORKSTREAM_URL`.
+
+```
+workstream runs [--needs-you] [--json]
+workstream show <run> [--json]
+workstream start <source>/<workflow> [--repo path] [--harness name] [--input k=v]...
+workstream approve|revise|answer <run> <step> [message]
+workstream cancel <run>
+```
+
+- A `<run>` is an id, or the start or end of one that no other run has. An ambiguous reference lists the matches.
+- `runs --needs-you` lists the runs that are waiting, one line per waiting step. `show` lists each step's status, with the question or handoff message of a waiting one. `--json` prints the API's JSON unchanged (with `--needs-you`, only the waiting runs, each unchanged). `start` prints the new run's id; the `--repo` path is made absolute first, because the app does not share the terminal's folder.
+- A message may be several arguments, joined with spaces. `approve` without one sends what the page sends when you approve without a note. `revise` and `answer` need one. Handoff form fields cannot be filled in from here **(call)**: use the page for a handoff that asks for them.
+- Exit status is 0 on success, 1 when the app is not running or refuses the request (one line on standard error: the app's own message), and 2 for wrong usage. Text from agents and workflows is shown without control characters, as in terminal panes; `--json` is left as it is.
+- `events` is left out: `curl -N` on `/api/events` already gives a stream.
+
 ### Terminals
 
 `terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code or Pi session.
 
 With Herdr selected, starting a run creates a separate space named for the run, even when runs share a working folder. Each step gets a read-only output pane; longer workflows are split across tabs, two panes per tab. Panes follow the recorded harness and shell events and step status, including later attempts. Workflows containing a `foreach` step are orchestrators and do not get output spaces; their child runs follow the same rule independently.
 
-Workstream drives the desktop app through `herdr-app do` and opens it in the background if needed. Steps still run as Workstream's own child processes, not inside Herdr. Closing a pane or space does not stop a step; failure to open Herdr does not fail the run. The terminal button selects the run's space if it is present, otherwise it uses a space for the working folder. A takeover opens as a separate tab named `Take over · <step name>`.
+Workstream drives the desktop app through `herdr-app do` and opens it in the background if needed. Steps still run as Workstream's own child processes, not inside Herdr. When a step in a pane starts waiting, the pane prints a banner in orange, the colour of "your turn": the question or the handoff's message, and the `workstream answer`, or `approve` and `revise`, command to reply with, using the run and step ids. It appears once per question or attempt, not on every update. Closing a pane or space does not stop a step; failure to open Herdr does not fail the run. The terminal button selects the run's space if it is present, otherwise it uses a space for the working folder. A takeover opens as a separate tab named `Take over · <step name>`.
 
 ### Security
 

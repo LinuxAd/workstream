@@ -15,9 +15,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/LinuxAd/multi-tasker/internal/cli"
 	"github.com/LinuxAd/multi-tasker/internal/config"
 	"github.com/LinuxAd/multi-tasker/internal/engine"
 	"github.com/LinuxAd/multi-tasker/internal/library"
@@ -33,13 +35,27 @@ Usage:
   workstream [--port 4400] [--no-open]   start the app
   workstream validate <file>...          check workflow files
 
-Data is kept in ~/.workstream, or $WORKSTREAM_HOME if set.
+With the app running, from a terminal:
+  workstream runs [--needs-you] [--json]
+  workstream show <run> [--json]
+  workstream start <source>/<workflow> [--repo path] [--harness name] [--input k=v]...
+  workstream approve <run> <step> [message]
+  workstream revise <run> <step> <message>
+  workstream answer <run> <step> <message>
+  workstream cancel <run>
+
+A <run> is its id, or the start or end of it that no other run shares.
+Data is kept in ~/.workstream, or $WORKSTREAM_HOME if set. The commands
+talk to http://127.0.0.1:4400, or $WORKSTREAM_URL if set.
 `
 
 func main() {
 	log.SetFlags(log.Ltime)
 	if len(os.Args) > 1 && os.Args[1] == "validate" {
 		os.Exit(validate(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && slices.Contains(cli.Commands, os.Args[1]) {
+		os.Exit(command(os.Args[1:]))
 	}
 	if len(os.Args) == 4 && os.Args[1] == "watch-step" {
 		if err := engine.WatchStep(os.Stdout, os.Args[2], os.Args[3]); err != nil {
@@ -58,6 +74,26 @@ func main() {
 	if err := serve(*port, !*noOpen); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// command runs one terminal command against a running app. Wrong use exits 2,
+// and any other failure prints one line and exits 1.
+func command(args []string) int {
+	base := os.Getenv("WORKSTREAM_URL")
+	if base == "" {
+		base = "http://127.0.0.1:4400"
+	}
+	err := cli.Run(args, os.Stdout, base)
+	var usageErr cli.UsageError
+	switch {
+	case errors.As(err, &usageErr):
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	case err != nil:
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
 
 func validate(files []string) int {
