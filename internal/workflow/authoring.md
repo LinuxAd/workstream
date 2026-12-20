@@ -82,7 +82,7 @@ Each has a fixed colour and a visible text label. The category is also searchabl
 | `session` | Continue a copy of an earlier agent step's conversation when the selected harness owns its latest session; otherwise receive its output as context |
 | `verdict: true` | The agent judges the work and ends with PASS or FAIL |
 | `on_fail` | With a verdict: `{ retry: <earlier agent step>, max: 3 }` |
-| `model` | `haiku`, `sonnet`, `opus`, or a full model name. Command harnesses receive it only where their command contains `{{model}}`; the suggested Pi command ignores it |
+| `model` | `haiku`, `sonnet`, `opus`, or a full model name. Command harnesses receive it only where their command contains `{{model}}`; the harness named `pi` instead adds `--model` when its command has no placeholder |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `permissions` | `read`: look only. `edit`: change files. `auto` (default): routine work goes ahead, risky actions are blocked. `full`: no checks |
 | `harness` | `claude`, or one defined in Settings |
@@ -90,6 +90,8 @@ Each has a fixed colour and a visible text label. The category is also searchabl
 | `budget_usd` | Stop when the step has cost this much |
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
+
+At launch, a person can choose a harness and model for steps that do not name their own. Blank fields preserve workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. The choices affect only the run's private workflow copy; the source YAML is unchanged. A foreach child inherits a missing harness default, and inherits a missing model default only if its effective harness matches the parent's. Pi receives any effective model, including explicit step models; Claude shorthand names can resolve to an unintended Pi provider.
 
 When a person continues a failed or cancelled agent, they can override its harness and model for later attempts, or for future agent attempts throughout the run. That explicit choice takes precedence over these workflow settings. A different harness receives bounded history rather than the old conversation, and its own permission rules apply; do not assume it enforces `permissions: read`.
 

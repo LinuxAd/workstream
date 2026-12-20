@@ -90,6 +90,35 @@ func TestCommandHarness(t *testing.T) {
 	}
 }
 
+func TestPiModel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		model string
+		args  []string
+		want  string
+	}{
+		{name: "selected model", model: "provider/model", args: []string{"-p"}, want: "-p\n--model\nprovider/model\n"},
+		{name: "blank model", args: []string{"-p"}, want: "-p\n"},
+		{name: "configured placeholder", model: "provider/model", args: []string{"--model", "{{model}}", "-p"}, want: "--model\nprovider/model\n-p\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := script(t, `printf '%s\n' "$@" > args.txt`)
+			_, err := Pi{Argv: append([]string{bin}, tc.args...)}.Run(context.Background(), Request{Dir: dir, Prompt: "P", Model: tc.model}, func(Event) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args, err := os.ReadFile(filepath.Join(dir, "args.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(args) != tc.want {
+				t.Errorf("args = %q, want %q", args, tc.want)
+			}
+		})
+	}
+}
+
 func TestCancelStopsChildren(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)

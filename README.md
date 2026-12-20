@@ -75,7 +75,7 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The choice at the start applies to every agent step that does not name its own harness. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
+Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code steps also show tool calls, costs and blocked actions, and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`, except for the harness named `pi`, described below.
 
 When an agent stops, **Continue** lets you choose another harness or model. Choices persist for that step, or optionally for future agent attempts throughout the run, overriding explicit workflow settings without editing the workflow or changing attempts already running. Cross-harness continuation sends the task and recent output (or bounded activity if there is no output) as history, not conversation memory. Sessions are resumed or forked only when owned by the selected harness and still current. Permission rules can differ between harnesses: in particular, another harness may not enforce a step's `read` restriction.
 
@@ -83,8 +83,8 @@ When an agent stops, **Continue** lets you choose another harness or model. Choi
 
 Choose **pi** from the suggestions in Settings, or add `pi: { command: [pi, -p] }`. Log in to a provider and pick a default model in Pi first. Changing provider later, to OpenRouter for example, is done in Pi and needs no change here.
 
-- The suggested `pi -p` command has no `{{model}}` placeholder, so Pi always uses its own default model. `model`, `effort` and `budget_usd` on a step, and the model in Continue, are ignored.
-- `permissions` is ignored too. Pi never asks before acting, so **even a `read` step can change files and run commands**.
+- A non-empty model at Start, in the workflow, or in Continue is passed as `--model <model>`. Use Pi's provider-specific model identifiers; an invalid identifier fails the step through Pi's normal error path. Pi uses its own default only when no workflow, step or Settings model applies. Claude shorthand models can resolve to an unintended Pi provider. A custom Pi command with `{{model}}` keeps that placeholder instead, with no extra flag.
+- `effort` and `budget_usd` are ignored. `permissions` is ignored too: Pi never asks before acting, so **even a `read` step can change files and run commands**.
 
 ## Terminal
 

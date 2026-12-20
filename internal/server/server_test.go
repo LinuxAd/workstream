@@ -16,9 +16,16 @@ import (
 	"github.com/LinuxAd/multi-tasker/internal/engine"
 	"github.com/LinuxAd/multi-tasker/internal/library"
 	"github.com/LinuxAd/multi-tasker/internal/telemetry"
+	"github.com/LinuxAd/multi-tasker/internal/workflow"
 )
 
 func newServer(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	s, home := newTestServer(t)
+	return s.Handler(), home
+}
+
+func newTestServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	home := t.TempDir()
 	src := t.TempDir()
@@ -47,7 +54,7 @@ steps:
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Engine.Close)
-	return s.Handler(), home
+	return s, home
 }
 
 func do(h http.Handler, method, path, body string, edit ...func(*http.Request)) *httptest.ResponseRecorder {
@@ -128,16 +135,17 @@ func TestFenced(t *testing.T) {
 	}
 }
 
-func TestHarnessChosenAtStart(t *testing.T) {
+func TestAgentChoicesAtStart(t *testing.T) {
 	h, _ := newServer(t)
 	src := t.TempDir()
 	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
 	os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte(`
 name: A
-defaults: {harness: one}
+defaults: {harness: one, model: original}
 steps:
   - {id: plain, type: agent, prompt: go}
   - {id: named, type: agent, harness: one, prompt: go}
+  - {id: pinned, type: agent, model: pinned, prompt: go}
 `), 0o644)
 	if w := do(h, "POST", "/api/sources", `{"name":"agents","path":"`+src+`"}`); w.Code != 200 {
 		t.Fatal(w.Body)
@@ -153,20 +161,174 @@ steps:
 	if w := do(h, "POST", "/api/runs", `{"source":"agents","name":"a","harness":"nope"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "nope") {
 		t.Errorf("unknown harness: %d %s", w.Code, w.Body)
 	}
-	var started struct{ ID string }
-	json.Unmarshal(do(h, "POST", "/api/runs", `{"source":"agents","name":"a","harness":"two"}`).Body.Bytes(), &started)
-	var run struct {
-		Status string
-		Steps  map[string]struct{ Output string }
+	sourceBefore, err := os.ReadFile(filepath.Join(src, "workflows", "a.yaml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for end := time.Now().Add(5 * time.Second); run.Status != "succeeded"; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("%+v", run)
+	start := func(body string) engine.Run {
+		t.Helper()
+		var started struct{ ID string }
+		w := do(h, "POST", "/api/runs", body)
+		if w.Code != 200 {
+			t.Fatal(w.Body)
 		}
-		json.Unmarshal(do(h, "GET", "/api/runs/"+started.ID, "").Body.Bytes(), &run)
+		json.Unmarshal(w.Body.Bytes(), &started)
+		var run engine.Run
+		for end := time.Now().Add(5 * time.Second); run.Status != engine.Succeeded; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%+v", run)
+			}
+			json.Unmarshal(do(h, "GET", "/api/runs/"+started.ID, "").Body.Bytes(), &run)
+		}
+		return run
 	}
-	if run.Steps["plain"].Output != "from two" || run.Steps["named"].Output != "from one" {
-		t.Errorf("outputs = %+v", run.Steps)
+
+	run := start(`{"source":"agents","name":"a","harness":"two","model":"  chosen  "}`)
+	if run.Workflow.Defaults.Model != "chosen" {
+		t.Errorf("run model = %q", run.Workflow.Defaults.Model)
+	}
+	for id, want := range map[string]string{"plain": "from two", "named": "from one", "pinned": "from two"} {
+		step := run.Steps[id]
+		if step.Output != want {
+			t.Errorf("%s output = %q, want %q", id, step.Output, want)
+		}
+	}
+	for id, want := range map[string]string{"plain": "chosen", "named": "chosen", "pinned": "pinned"} {
+		if got := run.Steps[id].Attempts[0].Model; got != want {
+			t.Errorf("%s model = %q, want %q", id, got, want)
+		}
+	}
+
+	run = start(`{"source":"agents","name":"a","harness":" two ","model":"   "}`)
+	if run.Workflow.Defaults.Harness != "two" || run.Workflow.Defaults.Model != "" {
+		t.Errorf("switched defaults = %+v", run.Workflow.Defaults)
+	}
+	run = start(`{"source":"agents","name":"a","harness":"   ","model":"   "}`)
+	if run.Workflow.Defaults.Model != "original" {
+		t.Errorf("blank model replaced workflow default: %q", run.Workflow.Defaults.Model)
+	}
+	if got := run.Steps["plain"].Attempts[0].Model; got != "original" {
+		t.Errorf("blank model attempt = %q", got)
+	}
+	sourceAfter, err := os.ReadFile(filepath.Join(src, "workflows", "a.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sourceAfter) != string(sourceBefore) {
+		t.Errorf("source workflow changed:\n%s", sourceAfter)
+	}
+}
+
+func TestPiDispatchThroughAPI(t *testing.T) {
+	h, _ := newServer(t)
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte("name: A\ndefaults: {harness: one, model: sonnet}\nsteps: [{id: work, type: agent, prompt: go}]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(src, "fake-pi")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, "POST", "/api/sources", `{"name":"pi-test","path":"`+src+`"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	var settings struct{ Config config.Config }
+	if err := json.Unmarshal(do(h, "GET", "/api/settings", "").Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.Config.DefaultHarness = "one"
+	settings.Config.DefaultModel = ""
+	for _, tc := range []struct {
+		name, model   string
+		command, want []string
+	}{
+		{"selected", "provider/model", []string{bin, "-p"}, []string{"-p", "--model", "provider/model"}},
+		{"blank-switch", "", []string{bin, "-p"}, []string{"-p"}},
+		{"placeholder", "provider/model", []string{bin, "--model", "{{model}}", "-p"}, []string{"--model", "provider/model", "-p"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings.Config.Harnesses = map[string]config.Harness{"one": {Command: []string{"echo"}}, "pi": {Command: tc.command}}
+			b, _ := json.Marshal(settings.Config)
+			if w := do(h, "PUT", "/api/settings", string(b)); w.Code != 200 {
+				t.Fatal(w.Body)
+			}
+			body, _ := json.Marshal(map[string]string{"source": "pi-test", "name": "a", "harness": "pi", "model": tc.model})
+			w := do(h, "POST", "/api/runs", string(body))
+			if w.Code != 200 {
+				t.Fatal(w.Body)
+			}
+			var started struct{ ID string }
+			if err := json.Unmarshal(w.Body.Bytes(), &started); err != nil {
+				t.Fatal(err)
+			}
+			var run engine.Run
+			for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				if err := json.Unmarshal(do(h, "GET", "/api/runs/"+started.ID, "").Body.Bytes(), &run); err != nil {
+					t.Fatal(err)
+				}
+				if run.Status == engine.Succeeded {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("run: %+v", run)
+				}
+			}
+			if got, want := run.Steps["work"].Output, strings.Join(tc.want, "\n"); strings.TrimSpace(got) != want {
+				t.Errorf("argv output = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestChildInheritsRunAgentDefaults(t *testing.T) {
+	s, _ := newTestServer(t)
+	src := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(src, "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "workflows", "own.yaml"), []byte(`
+name: Own
+defaults: {model: child}
+steps: [{id: ok, type: handoff}]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "workflows", "different.yaml"), []byte(`
+name: Different
+defaults: {harness: claude}
+steps: [{id: ok, type: handoff}]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(s.Handler(), "POST", "/api/sources", `{"name":"children","path":"`+src+`"}`); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	parent := engine.Run{WorkflowID: "src/t", Workflow: &workflow.Workflow{Defaults: workflow.AgentSettings{Harness: "pi", Model: "provider/model"}}}
+	for _, tc := range []struct {
+		ref, harness, model string
+	}{
+		{ref: "t", harness: "pi", model: "provider/model"},
+		{ref: "children/own", harness: "pi", model: "child"},
+		{ref: "children/different", harness: "claude", model: ""},
+	} {
+		id, err := s.StartChild(parent, "each", tc.ref, "Child", map[string]string{"what": "hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := s.Engine.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var child engine.Run
+		if err := json.Unmarshal(b, &child); err != nil {
+			t.Fatal(err)
+		}
+		if child.Workflow.Defaults.Harness != tc.harness || child.Workflow.Defaults.Model != tc.model {
+			t.Errorf("%s defaults = %+v", tc.ref, child.Workflow.Defaults)
+		}
 	}
 }
 

@@ -200,19 +200,20 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available; a command without that placeholder ignores the selected model. Standard output becomes the step's output.
+The prompt goes to stdin unless an argument contains `{{prompt}}`. `{{model}}` is also available; a command without that placeholder ignores the selected model, apart from the Pi adapter below. Standard output becomes the step's output.
 
-**Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. A step that names its harness presumably needs it, so the choice at the start does not override it **(call)**. The choice is saved in the run's own copy of the workflow. A continuation override is the deliberate exception: it takes precedence over explicit step settings, either just for that step or for future attempts throughout the run when requested.
+**Which harness runs a step:** the one named on the step, else the one chosen when the run was started, else the workflow's default, else the default in Settings. Model selection has the same precedence, with the Settings model applying to the default harness. A step that names its harness or model presumably needs it, so the choices at the start do not override either **(call)**. Blank choices preserve existing defaults, except that switching harness with a blank model clears the workflow model so the new harness uses its own or Settings default. Non-empty choices are trimmed and saved in the run's own copy of the workflow, leaving the source YAML unchanged. A foreach child inherits a missing harness default; it inherits a missing model default only when its effective harness matches the parent's. A continuation override is the deliberate exception: it takes precedence over explicit step settings, either just for that step or for future attempts throughout the run when requested.
 
 #### Pi
 
-Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the final answer comes back on stdout, and a model error exits non-zero, which fails the step. It is a suggestion in Settings, with no code of its own.
+Pi runs through the command harness as `pi -p`: the prompt goes to stdin, the final answer comes back on stdout, and a model error exits non-zero, which fails the step. It is a suggestion in Settings, with a small adapter for model selection.
 
-- **The command names no model (call).** Pi's own default applies, so the provider can change (Vertex to OpenRouter, say) without touching Workstream or any workflow. It also avoids a trap: Pi resolves the `opus`, `sonnet` and `haiku` used in workflows to whichever provider it matches first, which fails if that provider has no login.
-- **Not supported:** `model`, `effort`, `budget_usd`, tool activity, cost, and resuming a session. Follow-ups resend the earlier work, as for any command.
+- **No effective model uses Pi's own default (call).** A blank Start field may still resolve to a workflow or Settings model. Explicit workflow step models also apply; Pi may resolve Claude shorthands like `opus`, `sonnet` and `haiku` to a provider without a login, causing failure.
+- **An effective model becomes `--model <model>`.** This makes the suggested `pi -p` command work without migration. If a custom Pi command already has `{{model}}`, substitution happens there instead and no flag is added. Model identifiers are provider-specific and remain free text; Pi reports invalid ones through the usual step failure.
+- **Not supported:** `effort`, `budget_usd`, tool activity, cost, and resuming a session. Follow-ups resend the earlier work, as for any command.
 - **`permissions` is not enforced.** Pi has no permission modes, so a `read` step can still write. Keep review steps on Claude Code where that matters.
 
-A built-in Pi harness is the next step if those limits get in the way. `pi --mode json` reports tool calls, cost and a session id; `--session` and `--fork` resume and copy; `--tools read,grep,find,ls` gives a true read-only step. Two things to handle: in JSON mode a model error still exits 0, so the last message's `stopReason` must be checked, and model names would need mapping per provider.
+A built-in Pi harness is the next step if those limits get in the way. `pi --mode json` reports tool calls, cost and a session id; `--session` and `--fork` resume and copy; `--tools read,grep,find,ls` gives a true read-only step. In JSON mode a model error still exits 0, so the last message's `stopReason` must be checked.
 
 ### Terminals
 

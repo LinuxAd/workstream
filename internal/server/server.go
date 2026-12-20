@@ -308,6 +308,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		Repo    string            `json:"repo"`    // repo: path
 		InPlace bool              `json:"in_place"`
 		Harness string            `json:"harness"` // for steps that do not name one
+		Model   string            `json:"model"`   // for steps that do not name one
 	}](r)
 	if err != nil {
 		return nil, err
@@ -323,11 +324,19 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Harness != "" {
-		if _, err := s.Harness(in.Harness); err != nil {
+	model := strings.TrimSpace(in.Model)
+	if name := strings.TrimSpace(in.Harness); name != "" {
+		if _, err := s.Harness(name); err != nil {
 			return nil, err
 		}
-		d.Workflow.Defaults.Harness = in.Harness // this run's copy only
+		usual, _ := s.ResolveAgent(d.Workflow.Defaults.Harness, "")
+		if name != usual && model == "" {
+			d.Workflow.Defaults.Model = ""
+		}
+		d.Workflow.Defaults.Harness = name // this run's copy only
+	}
+	if model != "" {
+		d.Workflow.Defaults.Model = model // this run's copy only
 	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
@@ -378,8 +387,13 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 	if err != nil {
 		return "", err
 	}
-	if parent.Workflow.Defaults.Harness != "" && d.Workflow.Defaults.Harness == "" {
+	parentHarness, _ := s.ResolveAgent(parent.Workflow.Defaults.Harness, "")
+	childHarness := d.Workflow.Defaults.Harness
+	if parent.Workflow.Defaults.Harness != "" && childHarness == "" {
 		d.Workflow.Defaults.Harness = parent.Workflow.Defaults.Harness
+	}
+	if (childHarness == "" || childHarness == parentHarness) && parent.Workflow.Defaults.Model != "" && d.Workflow.Defaults.Model == "" {
+		d.Workflow.Defaults.Model = parent.Workflow.Defaults.Model
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -732,6 +746,9 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 	h, ok := c.Harnesses[name]
 	if !ok {
 		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)
+	}
+	if name == "pi" {
+		return harness.Pi{Argv: h.Command}, nil
 	}
 	return harness.Command{Argv: h.Command}, nil
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -163,6 +164,23 @@ func cleanEnv() []string {
 // Command is any program that takes a prompt and writes its answer to stdout.
 type Command struct {
 	Argv []string
+}
+
+// Pi adapts a generic command to Pi's model flag. Configurations that already
+// contain {{model}} keep control of where the argument goes.
+type Pi struct {
+	Argv []string
+}
+
+func (p Pi) Resumes() bool { return false }
+
+func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
+	argv := p.Argv
+	req.Model = strings.TrimSpace(req.Model)
+	if req.Model != "" && !slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "{{model}}") }) {
+		argv = append(slices.Clone(argv), "--model", req.Model)
+	}
+	return Command{Argv: argv}.Run(ctx, req, emit)
 }
 
 func (c Command) Resumes() bool { return false }

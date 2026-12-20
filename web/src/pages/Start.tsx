@@ -5,6 +5,7 @@ import { Flow } from "../components/Flow";
 import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
 import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
 import { slug, tilde } from "../lib/format";
+import { modelHelp } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 const harnessName = (h: string) => (h === "claude" ? "Claude Code" : h);
@@ -63,6 +64,12 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
     const before = previous?.workflow.defaults.harness ?? "";
     return before !== w.defaults.harness && harnesses.includes(before) ? before : "";
   });
+  const [model, setModel] = useState(() => {
+    const before = previous?.workflow.defaults.model ?? "";
+    const previousHarness = previous?.workflow.defaults.harness ?? "";
+    const removed = previousHarness !== "" && previousHarness !== w.defaults.harness && !harnesses.includes(previousHarness);
+    return !removed && before !== w.defaults.model ? before : "";
+  });
   const agents = w.steps.filter((s) => s.type === "agent");
   const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
   const limited = agents.filter((s) => !s.harness && ["read", "edit"].includes(s.permissions ?? w.defaults.permissions ?? ""));
@@ -75,7 +82,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const start = () =>
     attempt(async () => {
       if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness });
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model });
       navigate(`/runs/${id}`);
     });
 
@@ -136,23 +143,34 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           </>
         )}
         {agents.length > 0 && (
-          <Labelled
-            label="Harness"
-            tip="The program that runs the agent steps of this run. Add others in Settings"
-            help={cautions.join(" ")}
-          >
-            <select value={harness} onChange={(e) => setHarness(e.target.value)}>
-              <option value="">Default ({harnessName(usual)})</option>
-              {harnesses
-                .filter((h) => h !== usual)
-                .map((h) => (
-                  <option key={h} value={h} disabled={!settings.found[h]}>
-                    {harnessName(h)}
-                    {settings.found[h] ? "" : " (not installed)"}
-                  </option>
-                ))}
-            </select>
-          </Labelled>
+          <div className="decision-fields">
+            <Labelled
+              label="Harness"
+              tip="The program that runs the agent steps of this run. Add others in Settings"
+              help={cautions.join(" ")}
+            >
+              <select
+                value={harness}
+                onChange={(e) => {
+                  setHarness(e.target.value);
+                  setModel("");
+                }}
+              >
+                <option value="">Default ({harnessName(usual)})</option>
+                {harnesses
+                  .filter((h) => h !== usual)
+                  .map((h) => (
+                    <option key={h} value={h} disabled={!settings.found[h]}>
+                      {harnessName(h)}
+                      {settings.found[h] ? "" : " (not installed)"}
+                    </option>
+                  ))}
+              </select>
+            </Labelled>
+            <Labelled label="Model" help={`${modelHelp(settings.config, harness || usual, (!harness || harness === usual) ? w.defaults.model : undefined)} Steps with their own model keep it.`}>
+              <input aria-label="Run model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={(!harness || harness === usual) && w.defaults.model ? w.defaults.model : "Harness default"} spellCheck={false} />
+            </Labelled>
+          </div>
         )}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
 
