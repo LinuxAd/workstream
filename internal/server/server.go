@@ -672,7 +672,7 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		task = "Here is an existing workflow:\n\n```yaml\n" + in.Current + "\n```\n\nChange it as follows, leaving everything else alone, comments included:\n\n" + in.Request
 	}
 	req := harness.Request{
-		Dir: dir, Permissions: "read", Model: "sonnet",
+		Dir: dir, Permissions: "read",
 		Prompt: "You write workflows for Workstream, an app that runs coding agents, shell commands and human handoffs as a graph of steps. This is the complete guide to the format:\n\n" +
 			workflow.Authoring + "\n\n---\n\n" + task +
 			"\n\nWrite prompts with enough detail for an agent that knows nothing else. Do not read or write any files. Reply with the complete YAML in one ```yaml block and nothing else.",

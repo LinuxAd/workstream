@@ -279,7 +279,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
-| **Draft with Claude** | Describe a task, get a validated workflow to edit |
+| **Draft with AI** | Describe a task, get a validated workflow to edit. Both the initial draft and its validation retry use the default harness and model from Settings. |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
 
 Controls explain themselves on hover, or on keyboard focus: what a button does, and why it is disabled. Anything needed to make a choice is written on the page instead.

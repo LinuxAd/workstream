@@ -50,7 +50,7 @@ steps:
 
 Steps pass their results on, run in parallel when they can, and loop back to an agent when a check fails. An agent that is truly stuck can ask you a question and carry on in the same session.
 
-Workflows can be made in the visual builder, written by hand, or drafted by Claude from a description. An optional `category` (`wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`) groups the workflow and its runs under a coloured heading and can be searched in the library. Runs keep the category from their launch-time workflow snapshot; workflows without one stay uncategorised. [The authoring guide](internal/workflow/authoring.md) covers the whole format.
+Workflows can be made in the visual builder, written by hand, or drafted from a description with the default harness and model from Settings. An optional `category` (`wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`) groups the workflow and its runs under a coloured heading and can be searched in the library. Runs keep the category from their launch-time workflow snapshot; workflows without one stay uncategorised. [The authoring guide](internal/workflow/authoring.md) covers the whole format.
 
 ## Where things are
 
