@@ -53,7 +53,7 @@ steps:
 | Setting | Meaning |
 |---|---|
 | `id` | Required. Lowercase letters, numbers, `-` and `_` |
-| `type` | Required. `agent`, `shell` or `handoff` |
+| `type` | Required. `agent`, `shell`, `handoff` or `foreach` |
 | `name` | Shown in the app |
 | `needs` | List of steps that must finish first. Left out: the step above. `[]`: start straight away. Steps that are ready together run in parallel |
 | `when` | Skip the step unless true: `inputs.pr`, `inputs.kind == api`, `steps.choose.fields.fix != no` |
@@ -94,9 +94,34 @@ Each agent automatically receives the final message of the steps it directly fol
 | `fields` | A form, in the same format as `inputs` |
 | `revise` | The earlier agent step that receives "request changes". Without it the person can only approve |
 
+## For-each steps
+
+Loop over a list and trigger another workflow for each item.
+
+| Setting | Meaning |
+|---|---|
+| `items` | Required. A template that evaluates to a JSON array or newline-separated list (leading `- `, `* `, `+ ` or `1. ` markers are stripped) |
+| `workflow` | Required. The workflow to trigger, as `source/name`, or just `name` to check the current source first |
+| `title` | Optional title template for each triggered run. May use `{{item}}` and `{{index}}` (1-based) |
+| `with` | Map of child input ids to template values. May use `{{item}}` and `{{index}}` |
+| `parallel` | `true` to start all triggered runs at once instead of one after another (default `false`) |
+
+```yaml
+  - id: fix_each
+    name: Fix each issue
+    type: foreach
+    items: "{{steps.triage.output}}"
+    workflow: add-feature
+    title: "Fix: {{item}}"
+    with:
+      feature: "{{item}}"
+```
+
+The step waits for every triggered run to finish (including any handoffs they pause on) and collects a summary as its output. If a triggered workflow uses a `repo` workspace, it gets its own worktree of the parent run's repo. If any triggered run fails, this step fails. Cancelling the parent run cancels active triggered runs. Nesting is limited to 5 levels.
+
 ## References
 
-`{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}` and `{{workspace}}` work in `prompt` and `message`. A step can only refer to steps that run before it.
+`{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}` and `{{workspace}}` work in `prompt`, `message`, `items`, `title` and `with`. `{{item}}` and `{{index}}` work in `title` and `with` inside a `foreach` step. A step can only refer to steps that run before it.
 
 ## What works well
 

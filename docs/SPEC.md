@@ -30,7 +30,7 @@ Workflows live in their own git repository, separate from the app, and are pulle
 
 ### Non-goals for the MVP
 
-Multi-user or remote access, authentication, scheduled or webhook triggers, cloud execution, fan-out over a list generated at run time, and Windows.
+Multi-user or remote access, authentication, scheduled or webhook triggers, cloud execution, and Windows.
 
 ### Anti-goals
 
@@ -54,7 +54,7 @@ Storage is plain files rather than SQLite **(call)**: volumes are tiny, files ca
 |---|---|
 | Source | A git repo (cloned from a URL) or local directory holding `workflows/*.yaml` |
 | Workflow | One YAML file: inputs, workspace type and steps |
-| Step | A node in the graph. Type `agent`, `shell` or `handoff` |
+| Step | A node in the graph. Type `agent`, `shell`, `handoff` or `foreach` |
 | Run | One execution of a workflow. It keeps a copy of the workflow as it was at launch |
 | Attempt | One go at a step. Feedback, answers and check loops create more attempts |
 | Workspace | The directory a run works in |
@@ -120,6 +120,7 @@ steps:
 - **`verdict: true`** makes an agent a judge. It must end with `VERDICT: PASS` or `VERDICT: FAIL`.
 - **`on_fail`** sends a failure to an earlier agent step, which resumes with the failure output. Everything after it then reruns. After `max` loops (default 3) the step fails and waits for a person.
 - **Handoffs** take `message`, `show` (files to display; defaults to files produced by the steps it follows), `fields` (a form) and `revise` (the agent step that receives "request changes" feedback).
+- **For-each steps** (`type: foreach`) loop over a list and trigger another workflow for each item. They take `items` (a template that renders to a JSON array or newline-separated list; leading bullet markers are stripped), `workflow` (`source/name`, or `name` to look in the parent's source first), optional `title`, `with` (a map of child input id to template), and `parallel` (default false). Inside `title` and `with`, `{{item}}` and `{{index}}` (1-based) are available. Child runs are independent runs linked to their parent; if the child uses a `repo` workspace, it gets its own worktree of the parent's repo. The step waits for every child run to finish, including any handoffs they pause on, records a summary as its output, and fails if any child fails. Cancelling the parent cancels its active child runs. Nesting is limited to 5 levels.
 
 ### Permissions
 
@@ -262,4 +263,4 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 
 ## 11. Later
 
-Fan-out over generated task lists, schedules, live permission prompts in the UI, run comparison, and reusable step fragments.
+Schedules, live permission prompts in the UI, run comparison, and reusable step fragments.

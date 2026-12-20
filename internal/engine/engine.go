@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,8 @@ type Options struct {
 	OnUpdate    func(Update)
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
+	// StartChild creates and starts a child workflow run for a foreach step.
+	StartChild func(parent Run, stepID, workflowRef, title string, inputs map[string]string) (runID string, err error)
 }
 
 type Engine struct {
@@ -59,12 +62,13 @@ type Engine struct {
 	cancels map[string]context.CancelCauseFunc // "run/step" -> cancel the current attempt
 	agents  int                                // agent attempts holding a slot
 	slots   *sync.Cond
+	childCh chan struct{} // closed and replaced whenever a run changes state
 	closed  bool
 	wg      sync.WaitGroup
 }
 
 func New(opt Options) (*Engine, error) {
-	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}}
+	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}, childCh: make(chan struct{})}
 	e.slots = sync.NewCond(&e.mu)
 	paths, err := filepath.Glob(filepath.Join(opt.Dir, "*", "run.json"))
 	if err != nil {
@@ -134,10 +138,20 @@ func NewID() string {
 // Start begins a run. The workflow must have passed validation and the
 // inputs must have passed workflow.CheckValues.
 func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
+	return e.start("", "", id, title, workflowID, w, inputs, ws)
+}
+
+// StartChild begins a run triggered by a foreach step in a parent run.
+func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
+	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws)
+}
+
+func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace) error {
 	now := time.Now()
 	r := &Run{
 		ID: id, Title: title, WorkflowID: workflowID, Workflow: w, Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
+		ParentRunID: parentID, ParentStep: parentStep,
 	}
 	for _, s := range w.Steps {
 		r.Steps[s.ID] = &Step{Status: Pending, Attempts: []Attempt{}}
@@ -195,6 +209,8 @@ func (e *Engine) ready(r *Run, def *workflow.Step) bool {
 func (e *Engine) changed(r *Run, was Status) {
 	r.settle(time.Now())
 	e.save(r)
+	close(e.childCh)
+	e.childCh = make(chan struct{})
 	sum := r.summary()
 	e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 	if r.Status != was && !e.closed {
@@ -234,14 +250,18 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 
 	var job func(ctx context.Context, emit func(harness.Event)) (harness.Result, error)
 	var err error
-	if def.Type == workflow.TypeShell {
+	switch def.Type {
+	case workflow.TypeShell:
 		a.Prompt = def.Run
 		job = e.shellJob(r, def)
-	} else {
+	case workflow.TypeForeach:
+		a.Prompt = fmt.Sprintf("workflow: %s\nitems: %s", def.Workflow, def.Items)
+		job = e.foreachJob(r, def, s)
+	default:
 		job, err = e.agentJob(r, def, s, next, &a)
 	}
 
-	s.Status, s.Error, s.Question, s.Output, s.Fields = Running, "", "", "", nil
+	s.Status, s.Error, s.Question, s.Output, s.Fields, s.Children = Running, "", "", "", nil, nil
 	s.Attempts = append(s.Attempts, a)
 	if err != nil {
 		finish(s, Failed, err.Error())
@@ -255,6 +275,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	settings := r.Workflow.Settings(def)
 	timeout := time.Duration(settings.TimeoutMinutes) * time.Minute
 	isAgent := def.Type == workflow.TypeAgent
+	isForeach := def.Type == workflow.TypeForeach
 
 	e.wg.Add(1)
 	go func() {
@@ -268,9 +289,14 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 				err = e.acquire(ctx, log)
 			}
 			if err == nil {
-				tctx, stop := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("Stopped after %d minutes, the time limit for this step", settings.TimeoutMinutes))
-				res, err = job(tctx, log.emit)
-				stop()
+				if isForeach {
+					// Foreach steps wait for child runs that can pause for people.
+					res, err = job(ctx, log.emit)
+				} else {
+					tctx, stop := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("Stopped after %d minutes, the time limit for this step", settings.TimeoutMinutes))
+					res, err = job(tctx, log.emit)
+					stop()
+				}
 				if isAgent {
 					e.release()
 				}
@@ -330,6 +356,215 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 			err = fmt.Errorf("%w: the command exited with code %d", errCheck, exit.ExitCode())
 		}
 		return res, err
+	}
+}
+
+const maxNestingDepth = 5
+
+func (e *Engine) nestingDepth(runID string) int {
+	depth := 0
+	for id := runID; id != "" && depth <= maxNestingDepth; {
+		r, ok := e.runs[id]
+		if !ok || r.ParentRunID == "" {
+			break
+		}
+		depth++
+		id = r.ParentRunID
+	}
+	return depth
+}
+
+func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Context, func(harness.Event)) (harness.Result, error) {
+	vals := r.values()
+	rawItems := vals.Render(def.Items)
+	items := workflow.ParseItems(rawItems)
+	// Caller holds e.mu.
+	depth := e.nestingDepth(r.ID)
+	parentCopy := Run{
+		ID:          r.ID,
+		Title:       r.Title,
+		WorkflowID:  r.WorkflowID,
+		Workflow:    r.Workflow,
+		Inputs:      r.Inputs,
+		Workspace:   r.Workspace,
+		ParentRunID: r.ParentRunID,
+	}
+
+	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
+		if e.opt.StartChild == nil {
+			return harness.Result{}, errors.New("Triggering workflows is not configured")
+		}
+		if depth >= maxNestingDepth {
+			return harness.Result{}, fmt.Errorf("Too many nested workflow runs (limit is %d)", maxNestingDepth)
+		}
+		if len(items) == 0 {
+			emit(harness.Event{Kind: harness.KindNotice, Text: "No items found — nothing to trigger."})
+			return harness.Result{Output: "No items to run."}, nil
+		}
+
+		children := make([]ChildRun, len(items))
+		for i, item := range items {
+			children[i] = ChildRun{Index: i + 1, Item: item, Status: Pending}
+		}
+		updateStep := func(fn func([]ChildRun)) {
+			e.mu.Lock()
+			fn(s.Children)
+			e.save(r)
+			sum := r.summary()
+			e.mu.Unlock()
+			e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
+		}
+		e.mu.Lock()
+		s.Children = children
+		e.save(r)
+		sum := r.summary()
+		e.mu.Unlock()
+		e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
+
+		runOne := func(i int, item string) {
+			if ctx.Err() != nil {
+				updateStep(func(cs []ChildRun) { cs[i].Status = Cancelled })
+				return
+			}
+			iv := vals
+			iv.Item = item
+			iv.Index = strconv.Itoa(i + 1)
+			title := ""
+			if def.Title != "" {
+				title = strings.TrimSpace(iv.Render(def.Title))
+			}
+			inputs := map[string]string{}
+			for k, tmpl := range def.With {
+				inputs[k] = iv.Render(tmpl)
+			}
+			emit(harness.Event{Kind: harness.KindNotice, Text: fmt.Sprintf("Starting %d/%d: %s", i+1, len(items), item)})
+			childID, err := e.opt.StartChild(parentCopy, def.ID, def.Workflow, title, inputs)
+			if err != nil {
+				updateStep(func(cs []ChildRun) {
+					cs[i].Status = Failed
+					cs[i].Error = err.Error()
+				})
+				emit(harness.Event{Kind: harness.KindError, Text: fmt.Sprintf("Could not start %q: %s", item, err)})
+				return
+			}
+			updateStep(func(cs []ChildRun) {
+				cs[i].RunID = childID
+				cs[i].Title = title
+				cs[i].Status = Running
+			})
+			st, errMsg, waitErr := e.waitChild(ctx, childID, func(st Status) {
+				updateStep(func(cs []ChildRun) {
+					cs[i].Status = st
+				})
+			})
+			if waitErr != nil {
+				_ = e.Cancel(childID)
+				updateStep(func(cs []ChildRun) {
+					cs[i].Status = Cancelled
+					if errMsg != "" {
+						cs[i].Error = errMsg
+					}
+				})
+				return
+			}
+			updateStep(func(cs []ChildRun) {
+				cs[i].Status = st
+				cs[i].Error = errMsg
+			})
+			if st == Failed {
+				emit(harness.Event{Kind: harness.KindError, Text: fmt.Sprintf("Failed %d/%d: %s (%s)", i+1, len(items), item, errMsg)})
+			} else {
+				emit(harness.Event{Kind: harness.KindNotice, Text: fmt.Sprintf("Finished %d/%d: %s (%s)", i+1, len(items), item, st)})
+			}
+		}
+
+		if def.Parallel {
+			var wg sync.WaitGroup
+			for i, item := range items {
+				wg.Add(1)
+				go func(i int, item string) {
+					defer wg.Done()
+					runOne(i, item)
+				}(i, item)
+			}
+			wg.Wait()
+		} else {
+			for i, item := range items {
+				runOne(i, item)
+			}
+		}
+
+		e.mu.Lock()
+		snap := append([]ChildRun(nil), s.Children...)
+		e.mu.Unlock()
+
+		var out strings.Builder
+		failed, cancelled := 0, 0
+		for _, c := range snap {
+			line := fmt.Sprintf("- [%s] %s", c.Status, c.Item)
+			if c.Error != "" {
+				line += " — " + c.Error
+			}
+			if c.RunID != "" {
+				line += fmt.Sprintf(" (run: %s)", c.RunID)
+			}
+			out.WriteString(line + "\n")
+			switch c.Status {
+			case Failed:
+				failed++
+			case Cancelled:
+				cancelled++
+			}
+		}
+		res := harness.Result{Output: strings.TrimSpace(out.String())}
+		if ctx.Err() != nil {
+			return res, context.Cause(ctx)
+		}
+		if failed > 0 {
+			return res, fmt.Errorf("%d of %d triggered runs failed", failed, len(snap))
+		}
+		if cancelled > 0 {
+			return res, fmt.Errorf("%d of %d triggered runs were cancelled", cancelled, len(snap))
+		}
+		return res, nil
+	}
+}
+
+func (e *Engine) waitChild(ctx context.Context, childID string, onStatus func(Status)) (Status, string, error) {
+	var last Status
+	for {
+		e.mu.Lock()
+		r, ok := e.runs[childID]
+		if !ok {
+			e.mu.Unlock()
+			return Cancelled, "Child run was deleted", nil
+		}
+		st := r.Status
+		var errMsg string
+		if st == Failed {
+			for _, d := range r.Workflow.Steps {
+				if cs := r.Steps[d.ID]; cs.Status == Failed {
+					errMsg = cs.Error
+					break
+				}
+			}
+		}
+		ch := e.childCh
+		e.mu.Unlock()
+		if st != last {
+			last = st
+			if onStatus != nil {
+				onStatus(st)
+			}
+		}
+		if st == Succeeded || st == Failed || st == Cancelled {
+			return st, errMsg, nil
+		}
+		select {
+		case <-ctx.Done():
+			return Cancelled, "", context.Cause(ctx)
+		case <-ch:
+		}
 	}
 }
 
@@ -480,7 +715,7 @@ func (e *Engine) reset(r *Run, id string) {
 	for _, d := range append([]string{id}, r.Workflow.Descendants(id)...) {
 		s := r.Steps[d]
 		e.stop(r, d, errors.New("Stopped because an earlier step was reopened"))
-		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Next = Pending, "", "", "", nil, nil
+		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Children, s.Next = Pending, "", "", "", nil, nil, nil
 	}
 }
 

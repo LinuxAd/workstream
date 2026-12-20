@@ -393,3 +393,249 @@ func TestFailureThenFreshRerunAndDelete(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx context.Context, n int, req harness.Request) (string, error)) (*fixture, *[]string) {
+	t.Helper()
+	var started []string
+	var smu sync.Mutex
+	f := &fixture{t: t, h: &scripted{resumes: true, fn: fn}, dir: t.TempDir(), ws: t.TempDir()}
+	childW, issues := workflow.Parse([]byte(childYAML))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	e, err := New(Options{
+		Dir:         f.dir,
+		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
+		MaxParallel: func() int { return 4 },
+		OnUpdate:    func(Update) {},
+		Notify:      func(Summary, string) {},
+		StartChild: func(parent Run, stepID, ref, title string, inputs map[string]string) (string, error) {
+			smu.Lock()
+			id := fmt.Sprintf("child-%s-%d", stepID, len(started)+1)
+			started = append(started, title+"|"+inputs["task"])
+			smu.Unlock()
+			w := *childW
+			if err := f.e.StartChild(parent.ID, stepID, id, title, "s/"+ref, &w, inputs, workspace.Workspace{Path: t.TempDir()}); err != nil {
+				return "", err
+			}
+			return id, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.e = e
+	t.Cleanup(func() { f.e.Close() })
+	w, issues := workflow.Parse([]byte("name: T\ninputs: [{id: items, default: ''}]\n" + src))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	if err := f.e.Start("r", "T", "s/t", w, map[string]string{"items": "- alpha\n- beta\n- gamma"}, workspace.Workspace{Path: f.ws}); err != nil {
+		t.Fatal(err)
+	}
+	return f, &started
+}
+
+func TestForeachSequential(t *testing.T) {
+	src := `
+steps:
+  - id: list
+    type: agent
+    prompt: list items
+  - id: each
+    type: foreach
+    items: "{{steps.list.output}}"
+    workflow: child
+    title: "Item {{index}}: {{item}}"
+    with:
+      task: "{{item}}"
+  - id: done
+    type: agent
+    prompt: "Summary: {{steps.each.output}}"
+`
+	child := `
+name: Child
+inputs: [{id: task}]
+steps:
+  - id: work
+    type: agent
+    prompt: "Do {{inputs.task}}"
+`
+	f, started := startWithChildren(t, src, child, func(_ context.Context, _ int, req harness.Request) (string, error) {
+		if strings.Contains(req.Prompt, "list items") {
+			return "- alpha\n- beta", nil
+		}
+		return "finished " + req.Prompt, nil
+	})
+	r := f.wait(Succeeded)
+	if len(*started) != 2 {
+		t.Fatalf("started = %v, want 2", *started)
+	}
+	if (*started)[0] != "Item 1: alpha|alpha" || (*started)[1] != "Item 2: beta|beta" {
+		t.Errorf("started = %v", *started)
+	}
+	if len(r.Steps["each"].Children) != 2 {
+		t.Fatalf("children = %+v", r.Steps["each"].Children)
+	}
+	for _, c := range r.Steps["each"].Children {
+		if c.Status != Succeeded {
+			t.Errorf("child %+v not succeeded", c)
+		}
+	}
+	if !strings.Contains(r.Steps["each"].Output, "alpha") || !strings.Contains(r.Steps["each"].Output, "beta") {
+		t.Errorf("output = %q", r.Steps["each"].Output)
+	}
+}
+
+func TestForeachParallelAndEmpty(t *testing.T) {
+	src := `
+steps:
+  - id: empty
+    type: foreach
+    items: "[]"
+    workflow: child
+  - id: each
+    type: foreach
+    items: '["one","two"]'
+    workflow: child
+    parallel: true
+    with:
+      task: "{{item}}"
+`
+	child := `
+name: Child
+inputs: [{id: task}]
+steps:
+  - id: work
+    type: agent
+    prompt: "Do {{inputs.task}}"
+`
+	f, started := startWithChildren(t, src, child, func(_ context.Context, _ int, _ harness.Request) (string, error) {
+		return "ok", nil
+	})
+	r := f.wait(Succeeded)
+	if r.Steps["empty"].Status != Succeeded || r.Steps["empty"].Output != "No items to run." {
+		t.Errorf("empty = %+v", r.Steps["empty"])
+	}
+	if len(*started) != 2 {
+		t.Errorf("started = %v, want 2", *started)
+	}
+	if len(r.Steps["each"].Children) != 2 {
+		t.Errorf("children = %+v", r.Steps["each"].Children)
+	}
+}
+
+func TestForeachChildFailureFailsParent(t *testing.T) {
+	src := `
+steps:
+  - id: each
+    type: foreach
+    items: '["ok","boom"]'
+    workflow: child
+    with:
+      task: "{{item}}"
+`
+	child := `
+name: Child
+inputs: [{id: task}]
+steps:
+  - id: work
+    type: agent
+    prompt: "{{inputs.task}}"
+`
+	f, _ := startWithChildren(t, src, child, func(_ context.Context, _ int, req harness.Request) (string, error) {
+		if strings.Contains(req.Prompt, "boom") {
+			return "", errors.New("exploded")
+		}
+		return "ok", nil
+	})
+	r := f.wait(Failed)
+	if !strings.Contains(r.Steps["each"].Error, "1 of 2 triggered runs failed") {
+		t.Errorf("error = %q", r.Steps["each"].Error)
+	}
+	if r.Steps["each"].Children[0].Status != Succeeded || r.Steps["each"].Children[1].Status != Failed {
+		t.Errorf("children = %+v", r.Steps["each"].Children)
+	}
+}
+
+func TestForeachWaitsForChildHandoff(t *testing.T) {
+	src := `
+steps:
+  - id: each
+    type: foreach
+    items: '["one"]'
+    workflow: child
+    with:
+      task: "{{item}}"
+`
+	child := `
+name: Child
+inputs: [{id: task}]
+steps:
+  - id: ok
+    type: handoff
+`
+	f, _ := startWithChildren(t, src, child, echo)
+	var childID string
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		r := f.run()
+		if cs := r.Steps["each"].Children; len(cs) == 1 && cs[0].Status == Waiting {
+			childID = cs[0].RunID
+			break
+		}
+	}
+	if childID == "" {
+		t.Fatal("child run never entered waiting state")
+	}
+	f.must(f.e.Approve(childID, "ok", "", nil))
+	r := f.wait(Succeeded)
+	if r.Steps["each"].Children[0].Status != Succeeded {
+		t.Errorf("children = %+v", r.Steps["each"].Children)
+	}
+}
+
+func TestForeachCancelCancelsChild(t *testing.T) {
+	src := `
+steps:
+  - id: each
+    type: foreach
+    items: '["one"]'
+    workflow: child
+    with:
+      task: "{{item}}"
+`
+	child := `
+name: Child
+inputs: [{id: task}]
+steps:
+  - id: work
+    type: agent
+    prompt: "slow"
+`
+	f, _ := startWithChildren(t, src, child, block)
+	var childID string
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		r := f.run()
+		if cs := r.Steps["each"].Children; len(cs) == 1 && cs[0].RunID != "" {
+			childID = cs[0].RunID
+			break
+		}
+	}
+	if childID == "" {
+		t.Fatal("child run did not start")
+	}
+	f.must(f.e.Cancel("r"))
+	f.wait(Cancelled)
+	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		b, err := f.e.Get(childID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cr Run
+		json.Unmarshal(b, &cr)
+		if cr.Status == Cancelled {
+			return
+		}
+	}
+	t.Fatal("child run was not cancelled when parent was cancelled")
+}

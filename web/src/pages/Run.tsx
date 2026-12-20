@@ -1,4 +1,4 @@
-import { ArrowRight, Code2, Copy, FilePen, FolderOpen, Hand, Pencil, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
+import { ArrowRight, Code2, Copy, ExternalLink, FilePen, FolderOpen, Hand, Pencil, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgentActivity, Terminal, useEvents } from "../components/Activity";
@@ -79,6 +79,12 @@ function RunView({ run }: { run: Run }) {
     const s = run.steps[id];
     const d = run.workflow.steps.find((x) => x.id === id)!;
     const a = s.attempts.at(-1);
+    if (d.type === "foreach" && s.children?.length) {
+      const done = s.children.filter((c) => c.status === "succeeded").length;
+      const waiting = s.children.filter((c) => c.status === "waiting").length;
+      if (waiting > 0) return `${waiting} waiting · ${done}/${s.children.length}`;
+      if (s.status === "running" || s.status === "succeeded") return `${done}/${s.children.length} done`;
+    }
     if (s.status === "running" && a) return `${duration(a.started_at, undefined, now)}${s.attempts.length > 1 ? ` · attempt ${s.attempts.length}` : ""}`;
     if (s.status === "waiting") return s.question ? "Has a question" : "Your turn";
     if (s.status === "failed" || s.status === "skipped" || s.status === "cancelled") return statusText(s.status);
@@ -95,6 +101,7 @@ function RunView({ run }: { run: Run }) {
           <p>
             <StatusBadge status={run.status} />
             <Link to={`/workflows/${run.workflow_id}`}>{run.workflow.name}</Link>
+            {run.parent_run_id && <Link to={`/runs/${run.parent_run_id}`}>From parent run</Link>}
             <span>{duration(run.created_at, run.finished_at, now)}</span>
             {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
             {run.workflow.defaults.harness && <span {...tip("The harness for steps that do not name their own")}>{run.workflow.defaults.harness}</span>}
@@ -158,6 +165,8 @@ function RunView({ run }: { run: Run }) {
             <FilesView run={run} />
           ) : def.type === "handoff" ? (
             <HandoffView key={def.id} run={run} def={def} state={state} />
+          ) : def.type === "foreach" ? (
+            <ForeachView key={def.id} run={run} def={def} state={state} now={now} />
           ) : (
             <WorkView key={def.id} run={run} def={def} state={state} now={now} />
           )}
@@ -182,6 +191,76 @@ function Inputs({ run }: { run: Run }) {
         ))}
       </dl>
     </details>
+  );
+}
+
+function ForeachView({ run, def, state, now }: { run: Run; def: StepDef; state: StepState; now: number }) {
+  const attempt = state.attempts.at(-1);
+  const children = state.children ?? [];
+  const done = children.filter((c) => c.status === "succeeded").length;
+  const failed = children.filter((c) => c.status === "failed").length;
+  const waiting = children.filter((c) => c.status === "waiting").length;
+
+  if (!attempt) {
+    return (
+      <div className="scroll pad">
+        <Empty title={state.status === "skipped" ? "This step was skipped" : state.status === "cancelled" ? "Cancelled before it started" : "This step has not started"}>
+          {state.status === "skipped" ? (
+            <p>
+              Its condition was not met: <code>{def.when}</code>
+            </p>
+          ) : (
+            state.status === "pending" && (
+              <p>
+                When ready, it runs <code>{def.workflow}</code> for each item in the list.
+              </p>
+            )
+          )}
+        </Empty>
+      </div>
+    );
+  }
+
+  return (
+    <div className="work">
+      <div className="work-head">
+        <StatusBadge status={state.status} />
+        <span className="muted">
+          <code>{def.workflow}</code>
+          {children.length > 0 && ` · ${done}/${children.length} done`}
+          {waiting > 0 && ` · ${waiting} waiting`}
+          {failed > 0 && ` · ${failed} failed`}
+          {def.parallel ? " · parallel" : " · sequential"}
+          {` · ${duration(attempt.started_at, attempt.finished_at, now)}`}
+        </span>
+      </div>
+      <div className="scroll pad">
+        {children.length === 0 ? (
+          <Empty title={state.status === "running" ? "Starting…" : "No items to run"}>
+            {state.output && <p>{state.output}</p>}
+          </Empty>
+        ) : (
+          <ul className="foreach-list">
+            {children.map((c) => (
+              <li key={c.index} className={`foreach-item ${c.status}`}>
+                <div className="foreach-item-main">
+                  <StatusBadge status={c.status} />
+                  <span className="foreach-item-text">{c.title || c.item}</span>
+                  {c.run_id && (
+                    <Link className="foreach-link" to={`/runs/${c.run_id}`}>
+                      Open run <ExternalLink size={13} />
+                    </Link>
+                  )}
+                </div>
+                {c.title && c.title !== c.item && <div className="muted foreach-sub">{c.item}</div>}
+                {c.error && <Failure>{c.error}</Failure>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <StepActions run={run} def={def} state={state} />
+    </div>
   );
 }
 

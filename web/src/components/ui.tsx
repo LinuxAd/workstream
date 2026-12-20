@@ -1,10 +1,10 @@
-import { Ban, Check, CircleDashed, Hand, LoaderCircle, type LucideIcon, MinusCircle, Sparkles, SquareTerminal, X } from "lucide-react";
+import { Ban, Check, CircleDashed, Hand, LoaderCircle, type LucideIcon, MinusCircle, Repeat, Sparkles, SquareTerminal, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Field, Status, StepType } from "../lib/api";
 import { tip as tipProps } from "./Tips";
 
-export const stepIcon: Record<StepType, LucideIcon> = { agent: Sparkles, shell: SquareTerminal, handoff: Hand };
-export const stepNoun: Record<StepType, string> = { agent: "Agent", shell: "Command", handoff: "Handoff" };
+export const stepIcon: Record<StepType, LucideIcon> = { agent: Sparkles, shell: SquareTerminal, handoff: Hand, foreach: Repeat };
+export const stepNoun: Record<StepType, string> = { agent: "Agent", shell: "Command", handoff: "Handoff", foreach: "For each" };
 
 const statuses: Record<Status, [LucideIcon, string]> = {
   pending: [CircleDashed, "Not started"],

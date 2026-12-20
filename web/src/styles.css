@@ -397,5 +397,14 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
   *, *::before, *::after { animation-duration: 0s !important; transition: none !important; }
 }
 
+/* Foreach step */
+.foreach-list { display: flex; flex-direction: column; gap: 10px; }
+.foreach-item { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.foreach-item.waiting { border-color: var(--turn); background: var(--turn-soft); }
+.foreach-item-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.foreach-item-text { flex: 1; min-width: 140px; font-weight: 500; overflow-wrap: anywhere; }
+.foreach-link { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; white-space: nowrap; }
+.foreach-sub { font-size: 13px; overflow-wrap: anywhere; }
+
 /* Help on hover */
 .tip { position: fixed; inset: auto; margin: 0; max-width: 300px; padding: 7px 11px; border: 0; border-radius: 7px; background: var(--ink); color: var(--bg); font-size: 13px; line-height: 1.4; white-space: pre-line; pointer-events: none; box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); }

@@ -123,13 +123,14 @@ const blank: Record<StepType, Record<string, unknown>> = {
   agent: { prompt: "Describe what the agent should do.\n" },
   shell: { run: "echo \"replace me\"\n" },
   handoff: { message: "What should be checked or decided here?\n" },
+  foreach: { items: "", workflow: "" },
 };
 
 function newStep(doc: Document, seq: YAMLSeq<YAMLMap>, type: StepType): { id: string; node: YAMLMap } {
   const taken = new Set(seq.items.map(idOf));
   let id: string = type;
   for (let n = 2; taken.has(id); n++) id = `${type}-${n}`;
-  const node = doc.createNode({ id, name: { agent: "New agent step", shell: "New command", handoff: "New handoff" }[type], type, ...blank[type] }) as YAMLMap;
+  const node = doc.createNode({ id, name: { agent: "New agent step", shell: "New command", handoff: "New handoff", foreach: "Run for each item" }[type], type, ...blank[type] }) as YAMLMap;
   if (seq.items.length) (node as Spaced).spaceBefore = true;
   return { id, node };
 }
@@ -212,9 +213,17 @@ export function rename(yaml: string, from: string, to: string): string {
       if (m.getIn(["on_fail", "retry"]) === from) m.setIn(["on_fail", "retry"], to);
       const needs = m.get("needs");
       if (isSeq(needs)) needs.items.forEach((n) => isScalar(n) && n.value === from && (n.value = to));
-      for (const k of ["prompt", "message", "when"]) {
+      for (const k of ["prompt", "message", "when", "items", "title"]) {
         const v = m.get(k);
         if (typeof v === "string") m.set(k, v.replace(new RegExp(`\\bsteps\\.${escaped}\\.`, "g"), `steps.${to}.`));
+      }
+      const withMap = m.get("with");
+      if (isMap(withMap)) {
+        for (const pair of withMap.items) {
+          if (isScalar(pair.value) && typeof pair.value.value === "string") {
+            pair.value.value = pair.value.value.replace(new RegExp(`\\bsteps\\.${escaped}\\.`, "g"), `steps.${to}.`);
+          }
+        }
       }
       const run = m.get("run");
       if (typeof run === "string") m.set("run", run.replace(new RegExp(`\\bSTEP_${env(from)}_(?=OUTPUT|FIELD_)`, "g"), `STEP_${env(to)}_`));

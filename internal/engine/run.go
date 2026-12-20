@@ -21,17 +21,29 @@ const (
 )
 
 type Run struct {
-	ID         string              `json:"id"`
-	Title      string              `json:"title"`
-	WorkflowID string              `json:"workflow_id"` // source/name
-	Workflow   *workflow.Workflow  `json:"workflow"`
-	Inputs     map[string]string   `json:"inputs"`
-	Workspace  workspace.Workspace `json:"workspace"`
-	Status     Status              `json:"status"`
-	CreatedAt  time.Time           `json:"created_at"`
-	UpdatedAt  time.Time           `json:"updated_at"`
-	FinishedAt *time.Time          `json:"finished_at,omitempty"`
-	Steps      map[string]*Step    `json:"steps"`
+	ID          string              `json:"id"`
+	Title       string              `json:"title"`
+	WorkflowID  string              `json:"workflow_id"` // source/name
+	Workflow    *workflow.Workflow  `json:"workflow"`
+	Inputs      map[string]string   `json:"inputs"`
+	Workspace   workspace.Workspace `json:"workspace"`
+	Status      Status              `json:"status"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
+	Steps       map[string]*Step    `json:"steps"`
+	ParentRunID string              `json:"parent_run_id,omitempty"`
+	ParentStep  string              `json:"parent_step,omitempty"`
+}
+
+// ChildRun tracks one triggered workflow run from a foreach step.
+type ChildRun struct {
+	Index  int    `json:"index"`
+	Item   string `json:"item"`
+	RunID  string `json:"run_id,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Status Status `json:"status"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Step is the state of one workflow step within a run.
@@ -42,6 +54,8 @@ type Step struct {
 	// Question is set while an agent waits for an answer.
 	Question string            `json:"question,omitempty"`
 	Fields   map[string]string `json:"fields,omitempty"`
+	// Children holds the triggered runs for a foreach step.
+	Children []ChildRun `json:"children,omitempty"`
 	// Loops counts how often on_fail has sent work back since a person last
 	// stepped in or the step last passed.
 	Loops    int       `json:"loops,omitempty"`
@@ -144,17 +158,18 @@ func (r *Run) values() workflow.Values {
 
 // Summary is what lists need to know about a run.
 type Summary struct {
-	ID         string        `json:"id"`
-	Title      string        `json:"title"`
-	Workflow   string        `json:"workflow"`
-	WorkflowID string        `json:"workflow_id"`
-	Project    string        `json:"project"` // the repo or project worked on; empty for scratch runs
-	Status     Status        `json:"status"`
-	CreatedAt  time.Time     `json:"created_at"`
-	UpdatedAt  time.Time     `json:"updated_at"`
-	FinishedAt *time.Time    `json:"finished_at,omitempty"`
-	CostUSD    float64       `json:"cost_usd"`
-	Steps      []StepSummary `json:"steps"`
+	ID          string        `json:"id"`
+	Title       string        `json:"title"`
+	Workflow    string        `json:"workflow"`
+	WorkflowID  string        `json:"workflow_id"`
+	Project     string        `json:"project"` // the repo or project worked on; empty for scratch runs
+	Status      Status        `json:"status"`
+	CreatedAt   time.Time     `json:"created_at"`
+	UpdatedAt   time.Time     `json:"updated_at"`
+	FinishedAt  *time.Time    `json:"finished_at,omitempty"`
+	CostUSD     float64       `json:"cost_usd"`
+	ParentRunID string        `json:"parent_run_id,omitempty"`
+	Steps       []StepSummary `json:"steps"`
 }
 
 type StepSummary struct {
@@ -170,6 +185,7 @@ func (r *Run) summary() Summary {
 	s := Summary{
 		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
+		ParentRunID: r.ParentRunID,
 	}
 	if r.Workspace.Repo != "" {
 		s.Project = r.Workspace.Repo

@@ -336,6 +336,84 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	return map[string]string{"id": id}, nil
 }
 
+// StartChild starts a child workflow run triggered by a foreach step.
+func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title string, rawInputs map[string]string) (string, error) {
+	d, err := s.resolveWorkflow(parent.WorkflowID, workflowRef)
+	if err != nil {
+		return "", err
+	}
+	if len(d.Issues) > 0 {
+		return "", fmt.Errorf("Workflow %q has a problem: %s", d.ID, d.Issues[0])
+	}
+	inputs, err := workflow.CheckValues(d.Workflow.Inputs, rawInputs)
+	if err != nil {
+		return "", err
+	}
+	if parent.Workflow.Defaults.Harness != "" && d.Workflow.Defaults.Harness == "" {
+		d.Workflow.Defaults.Harness = parent.Workflow.Defaults.Harness
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = defaultTitle(d.Workflow, inputs)
+	}
+	id := engine.NewID()
+	var ws workspace.Workspace
+	switch d.Workflow.Workspace {
+	case workflow.WorkspaceNew:
+		name := slug(title, 80)
+		if name == "" {
+			name = id
+		}
+		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), name))
+	case workflow.WorkspaceRepo:
+		repo := parent.Workspace.Repo
+		if repo == "" && parent.Workspace.Type == workflow.WorkspaceRepo {
+			repo = parent.Workspace.Path
+		}
+		if repo == "" {
+			return "", fmt.Errorf("Workflow %q needs a repo workspace, but the parent run does not have one", d.ID)
+		}
+		ws, err = workspace.Worktree(repo, filepath.Join(s.Config.Home, "worktrees", id),
+			"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
+	default:
+		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := s.Engine.StartChild(parent.ID, parentStep, id, title, d.ID, d.Workflow, inputs, ws); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+func (s *Server) resolveWorkflow(parentWorkflowID, ref string) (library.Detail, error) {
+	if source, name, ok := strings.Cut(ref, "/"); ok {
+		return s.Library.Get(source, name)
+	}
+	if parentSource, _, ok := strings.Cut(parentWorkflowID, "/"); ok {
+		if d, err := s.Library.Get(parentSource, ref); err == nil {
+			return d, nil
+		}
+	}
+	var match *library.Entry
+	list := s.Library.List()
+	for i := range list {
+		e := list[i]
+		if strings.HasSuffix(e.ID, "/"+ref) {
+			if match != nil {
+				return library.Detail{}, fmt.Errorf("More than one workflow is called %q. Use source/name instead", ref)
+			}
+			match = &e
+		}
+	}
+	if match == nil {
+		return library.Detail{}, fmt.Errorf("There is no workflow called %q", ref)
+	}
+	source, name, _ := strings.Cut(match.ID, "/")
+	return s.Library.Get(source, name)
+}
+
 // defaultTitle uses the first written input, which usually says what the run is for.
 func defaultTitle(w *workflow.Workflow, inputs map[string]string) string {
 	for _, f := range w.Inputs {

@@ -23,6 +23,7 @@ const (
 	TypeAgent   = "agent"
 	TypeShell   = "shell"
 	TypeHandoff = "handoff"
+	TypeForeach = "foreach"
 
 	WorkspaceNew     = "new"
 	WorkspaceRepo    = "repo"
@@ -92,6 +93,13 @@ type Step struct {
 	Show   []string `yaml:"show" json:"show"`
 	Fields []Field  `yaml:"fields" json:"fields,omitempty"`
 	Revise string   `yaml:"revise" json:"revise,omitempty"`
+
+	// Foreach
+	Items    string            `yaml:"items" json:"items,omitempty"`
+	Workflow string            `yaml:"workflow" json:"workflow,omitempty"`
+	With     map[string]string `yaml:"with" json:"with,omitempty"`
+	Title    string            `yaml:"title" json:"title,omitempty"`
+	Parallel bool              `yaml:"parallel" json:"parallel,omitempty"`
 }
 
 type OnFail struct {
@@ -399,8 +407,15 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 				add(s.ID, "show: %q must be a path inside the workspace", p)
 			}
 		}
+	case TypeForeach:
+		if strings.TrimSpace(s.Items) == "" {
+			add(s.ID, "Set items to a list or reference to loop over")
+		}
+		if strings.TrimSpace(s.Workflow) == "" {
+			add(s.ID, "Choose a workflow to trigger for each item")
+		}
 	default:
-		add(s.ID, "type must be agent, shell or handoff, not %q", s.Type)
+		add(s.ID, "type must be agent, shell, handoff or foreach, not %q", s.Type)
 		return
 	}
 
@@ -426,6 +441,15 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 	} else {
 		notFor(s.OnFail != nil, "on_fail")
 	}
+	if s.Type != TypeForeach {
+		notFor(s.Items != "", "items")
+		notFor(s.Workflow != "", "workflow")
+		notFor(len(s.With) > 0, "with")
+		notFor(s.Title != "", "title")
+		notFor(s.Parallel, "parallel")
+	} else {
+		notFor(s.OnFail != nil, "on_fail")
+	}
 
 	if s.OnFail != nil {
 		earlierAgent("on_fail.retry", s.OnFail.Retry)
@@ -442,10 +466,24 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 			add(s.ID, "when: %s", m)
 		}
 	}
-	for _, text := range []string{s.Prompt, s.Message} {
+	for _, text := range []string{s.Prompt, s.Message, s.Items} {
 		for _, r := range references(text) {
 			if m := w.checkRef(r, before); m != "" {
 				add(s.ID, "%s", m)
+			}
+		}
+	}
+	if s.Type == TypeForeach {
+		for _, r := range references(s.Title) {
+			if m := w.checkRefWith(r, before, true); m != "" {
+				add(s.ID, "title: %s", m)
+			}
+		}
+		for k, v := range s.With {
+			for _, r := range references(v) {
+				if m := w.checkRefWith(r, before, true); m != "" {
+					add(s.ID, "with.%s: %s", k, m)
+				}
 			}
 		}
 	}

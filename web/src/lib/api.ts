@@ -1,5 +1,5 @@
 export type Status = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled";
-export type StepType = "agent" | "shell" | "handoff";
+export type StepType = "agent" | "shell" | "handoff" | "foreach";
 
 export interface Field {
   id: string;
@@ -37,6 +37,11 @@ export interface StepDef extends AgentSettings {
   show?: string[] | null;
   fields?: Field[];
   revise?: string;
+  items?: string;
+  workflow?: string;
+  with?: Record<string, string>;
+  title?: string;
+  parallel?: boolean;
 }
 
 export interface Workflow {
@@ -96,12 +101,22 @@ export interface Attempt {
   finished_at?: string;
 }
 
+export interface ChildRun {
+  index: number;
+  item: string;
+  run_id?: string;
+  title?: string;
+  status: Status;
+  error?: string;
+}
+
 export interface StepState {
   status: Status;
   output?: string;
   error?: string;
   question?: string;
   fields?: Record<string, string>;
+  children?: ChildRun[];
   loops?: number;
   attempts: Attempt[];
 }
@@ -117,6 +132,7 @@ export interface Run {
   created_at: string;
   finished_at?: string;
   steps: Record<string, StepState>;
+  parent_run_id?: string;
 }
 
 export interface RunSummary {
@@ -130,6 +146,7 @@ export interface RunSummary {
   updated_at: string;
   finished_at?: string;
   cost_usd: number;
+  parent_run_id?: string;
   steps: { id: string; name: string; type: StepType; status: Status; asking?: boolean; error?: string }[];
 }
 

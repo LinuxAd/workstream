@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -12,11 +13,13 @@ type Values struct {
 	Inputs    map[string]string
 	Outputs   map[string]string            // step id -> output
 	Fields    map[string]map[string]string // step id -> handoff form values
+	Item      string                       // current item in a foreach step
+	Index     string                       // 1-based item index in a foreach step
 }
 
 // Only text that looks like one of our references is treated as a template, so
 // prompts can talk about other templating languages without escaping.
-var refPattern = regexp.MustCompile(`\{\{\s*((?:inputs|steps)\.[A-Za-z0-9_.-]+|workspace)\s*\}\}`)
+var refPattern = regexp.MustCompile(`\{\{\s*((?:inputs|steps)\.[A-Za-z0-9_.-]+|workspace|item|index)\s*\}\}`)
 
 func references(text string) []string {
 	var out []string
@@ -27,10 +30,19 @@ func references(text string) []string {
 }
 
 func (w *Workflow) checkRef(ref string, before map[string]bool) string {
+	return w.checkRefWith(ref, before, false)
+}
+
+func (w *Workflow) checkRefWith(ref string, before map[string]bool, allowItem bool) string {
 	p := strings.Split(ref, ".")
 	switch {
 	case ref == "workspace":
 		return ""
+	case ref == "item" || ref == "index":
+		if allowItem {
+			return ""
+		}
+		return fmt.Sprintf("%s can only be used inside a foreach step's title or with values", ref)
 	case p[0] == "inputs" && len(p) == 2:
 		for _, f := range w.Inputs {
 			if f.ID == p[1] {
@@ -66,6 +78,10 @@ func (v Values) lookup(ref string) string {
 	switch {
 	case ref == "workspace":
 		return v.Workspace
+	case ref == "item":
+		return v.Item
+	case ref == "index":
+		return v.Index
 	case p[0] == "inputs":
 		return v.Inputs[p[1]]
 	case len(p) == 3:
@@ -73,6 +89,46 @@ func (v Values) lookup(ref string) string {
 	default:
 		return v.Fields[p[1]][p[3]]
 	}
+}
+
+var listMarker = regexp.MustCompile(`^(?:[-*+]\s+|\d+[.)]\s+)`)
+
+// ParseItems splits a rendered foreach items string into individual items.
+// It accepts a JSON array, or a plain/bulleted newline-separated list.
+func ParseItems(raw string) []string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if strings.HasPrefix(s, "[") {
+		var arr []json.RawMessage
+		if err := json.Unmarshal([]byte(s), &arr); err == nil {
+			out := make([]string, 0, len(arr))
+			for _, elem := range arr {
+				var str string
+				var val string
+				if err := json.Unmarshal(elem, &str); err == nil {
+					val = strings.TrimSpace(str)
+				} else {
+					val = strings.TrimSpace(string(elem))
+				}
+				if val != "" {
+					out = append(out, val)
+				}
+			}
+			return out
+		}
+	}
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		line = strings.TrimSpace(listMarker.ReplaceAllString(line, ""))
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 // Render fills in references. Substituted text is not rendered again.

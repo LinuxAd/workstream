@@ -27,6 +27,7 @@ A workflow is a YAML file in a git repo of your own. Its steps form a graph:
 | **Agent** | Runs Claude Code, or another command-line harness, on a prompt |
 | **Command** | Runs a shell script, such as your tests |
 | **Handoff** | Stops for you to read, edit, approve or send back |
+| **For each** | Loops over a list and triggers another workflow for each item |
 
 ```yaml
 name: Write a changelog

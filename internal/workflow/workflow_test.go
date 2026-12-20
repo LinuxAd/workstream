@@ -147,3 +147,63 @@ func TestAuthoringExampleIsValid(t *testing.T) {
 		t.Error(issues)
 	}
 }
+
+func TestForeachValidation(t *testing.T) {
+	ok := `
+name: Loop
+inputs: [{id: items}]
+steps:
+  - id: plan
+    type: agent
+    prompt: List tasks
+  - id: each
+    type: foreach
+    items: "{{steps.plan.output}}"
+    workflow: local/child
+    title: "Task {{index}}: {{item}}"
+    parallel: true
+    with:
+      task: "{{item}}"
+      extra: "{{inputs.items}}"
+`
+	if _, issues := Parse([]byte(ok)); len(issues) > 0 {
+		t.Fatalf("unexpected issues: %v", issues)
+	}
+	cases := map[string]struct{ src, want string }{
+		"missing items":    {"name: X\nsteps: [{id: a, type: foreach, workflow: s/w}]", "Set items"},
+		"missing workflow": {"name: X\nsteps: [{id: a, type: foreach, items: '[\"x\"]'}]", "Choose a workflow"},
+		"item in agent":    {"name: X\nsteps: [{id: a, type: agent, prompt: '{{item}}'}]", "only be used inside a foreach"},
+		"item in items":    {"name: X\nsteps: [{id: a, type: foreach, items: '{{item}}', workflow: s/w}]", "only be used inside a foreach"},
+		"agent with":       {"name: X\nsteps: [{id: a, type: agent, prompt: hi, with: {k: v}}]", "with does not apply to a agent"},
+		"bad with ref":     {"name: X\nsteps: [{id: a, type: foreach, items: 'x', workflow: s/w, with: {k: '{{inputs.nope}}'}}]", "no input called"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(c.src))
+			for _, i := range issues {
+				if strings.Contains(i.String(), c.want) {
+					return
+				}
+			}
+			t.Errorf("want an issue containing %q, got %v", c.want, issues)
+		})
+	}
+}
+
+func TestParseItems(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"   \n  ", nil},
+		{`["a", " b ", ""]`, []string{"a", "b"}},
+		{`[{"id":1},{"id":2}]`, []string{`{"id":1}`, `{"id":2}`}},
+		{"- first\n* second\n+ third\n4. fourth\nplain\n\n", []string{"first", "second", "third", "fourth", "plain"}},
+	}
+	for _, c := range cases {
+		if got := ParseItems(c.in); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ParseItems(%q) = %#v, want %#v", c.in, got, c.want)
+		}
+	}
+}

@@ -114,6 +114,7 @@ func serve(port int, open bool) error {
 				notify(run.Title, message)
 			}
 		},
+		StartChild: s.StartChild,
 	})
 	if err != nil {
 		return err

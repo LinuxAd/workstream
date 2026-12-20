@@ -5,7 +5,7 @@ import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { del, type Detail, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
+import { del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
 import { useLoad, useStore, useTitle } from "../lib/store";
@@ -268,6 +268,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
                 ["agent", "An agent does a piece of work"],
                 ["handoff", "The run stops for you"],
                 ["shell", "Runs tests or a script"],
+                ["foreach", "Runs a workflow for each item"],
               ] as [StepType, string][]
             ).map(([t, text], i) => {
               const Icon = stepIcon[t];
@@ -337,6 +338,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
     const s = w!.steps.find((x) => x.id === id)!;
     const parts = [stepNoun[s.type] ?? "Unknown type"];
     if (s.type === "agent" && (s.model || w!.defaults.model)) parts.push(s.model || w!.defaults.model!);
+    if (s.type === "foreach" && s.workflow) parts.push(s.workflow);
     if (s.verdict) parts.push("judges");
     if (s.when) parts.push("conditional");
     return parts.join(" · ");
@@ -591,6 +593,7 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
           <FieldsEditor yaml={yaml} path={["steps", index, "fields"]} fields={step.fields ?? []} onChange={onChange} noun="question" />
         </>
       )}
+      {step.type === "foreach" && <ForeachFields step={step} refs={refs} set={set} />}
 
       <h3 className="section">Order</h3>
       <div className="labelled">
@@ -615,6 +618,50 @@ function StepForm({ yaml, w, step, settings, issues, onChange, onRename, onRemov
         </Button>
       </footer>
     </div>
+  );
+}
+
+/** Foreach step settings: target workflow, item list, title, parallel, and inputs. */
+function ForeachFields({ step, refs, set }: { step: StepDef; refs: string[]; set: (key: string | string[], v: unknown) => void }) {
+  const entries = useLoad(() => get<Entry[]>("/workflows"), []).data ?? [];
+  const chosen = entries.find((e) => e.id === step.workflow || e.id.endsWith(`/${step.workflow}`));
+  const itemRefs = ["item", "index", ...refs].map((r) => `{{${r}}}`);
+  const withMap = step.with ?? {};
+  const inputKeys = [...new Set([...(chosen?.workflow?.inputs ?? []).map((f) => f.id), ...Object.keys(withMap)])];
+  return (
+    <>
+      <Labelled label="Workflow to run" help="A workflow id such as source/name">
+        <input list="workflow-ids" className="mono" value={step.workflow ?? ""} spellCheck={false} placeholder="source/name" onChange={(e) => set("workflow", e.target.value.trim())} />
+        <datalist id="workflow-ids">
+          {entries.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.workflow?.name ?? e.id}
+            </option>
+          ))}
+        </datalist>
+      </Labelled>
+      <TemplateText label="Items" value={step.items ?? ""} refs={refs.map((r) => `{{${r}}}`)} onChange={(v) => set("items", v)} help="A JSON array, or one item per line (bullet markers are stripped)." />
+      <TemplateText label="Run title (optional)" value={step.title ?? ""} refs={itemRefs} onChange={(v) => set("title", v)} help="Uses {{item}} and {{index}} for each triggered run." />
+      <div className="labelled">
+        <Switch checked={!!step.parallel} onChange={(v) => set("parallel", v)} tip="Start all triggered runs at once instead of one after another">
+          Run items in parallel
+        </Switch>
+      </div>
+      {inputKeys.length > 0 && (
+        <>
+          <h3 className="section">Inputs passed to each run</h3>
+          <p className="muted">Use {"{{item}}"} for the current item and {"{{index}}"} for its number.</p>
+          {inputKeys.map((k) => {
+            const field = chosen?.workflow?.inputs?.find((f) => f.id === k);
+            return (
+              <Labelled key={k} label={field?.label ?? k} help={field ? `id: ${k}` : undefined}>
+                <input value={withMap[k] ?? ""} placeholder="{{item}}" onChange={(e) => set(["with", k], e.target.value)} />
+              </Labelled>
+            );
+          })}
+        </>
+      )}
+    </>
   );
 }
 
