@@ -67,6 +67,34 @@ func TestParseResolvesDefaults(t *testing.T) {
 	}
 }
 
+func TestParseCategory(t *testing.T) {
+	for _, category := range []string{"", "wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"} {
+		t.Run(category, func(t *testing.T) {
+			src := "name: Demo\n"
+			if category != "" {
+				src += "category: " + category + "\n"
+			}
+			src += "steps: [{id: a, type: shell, run: ls}]\n"
+			w, issues := Parse([]byte(src))
+			if len(issues) > 0 {
+				t.Fatal(issues)
+			}
+			if w.Category != category {
+				t.Errorf("category = %q, want %q", w.Category, category)
+			}
+		})
+	}
+	for _, category := range []string{"Programming", "life_advice", "other", " programming"} {
+		t.Run("invalid "+category, func(t *testing.T) {
+			src := "name: Demo\ncategory: '" + category + "'\nsteps: [{id: a, type: shell, run: ls}]\n"
+			_, issues := Parse([]byte(src))
+			if len(issues) != 1 || !strings.Contains(issues[0].Message, "category must be one of") {
+				t.Errorf("issues = %v", issues)
+			}
+		})
+	}
+}
+
 func TestValidationMessages(t *testing.T) {
 	step := func(s string) string { return "name: X\ninputs: [{id: a}]\nsteps:\n" + s }
 	cases := map[string]struct{ src, want string }{

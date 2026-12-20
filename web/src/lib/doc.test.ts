@@ -42,6 +42,14 @@ describe("workflow document", () => {
     expect(set(nested, ["defaults", "model"], "")).not.toContain("defaults");
   });
 
+  it("reads, sets and clears a category without disturbing comments", () => {
+    expect(read(src)!.category).toBeUndefined();
+    const categorised = set(src.replace("name: Demo # inline", "name: Demo # inline\ncategory: wellness # group"), ["category"], "problem solving");
+    expect(read(categorised)!.category).toBe("problem solving");
+    expect(categorised).toContain("category: problem solving # group");
+    expect(set(categorised, ["category"], "")).toBe(src);
+  });
+
   it("inserts between steps without spelling out the order", () => {
     const { yaml, id } = insertAfter(src, "plan", "shell");
     expect(needs(yaml)).toEqual({ plan: [], [id]: ["plan"], ok: [id], build: ["ok"], test: ["build"] });

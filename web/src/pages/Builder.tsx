@@ -5,7 +5,7 @@ import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
+import { categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
 import { useLoad, useStore, useTitle } from "../lib/store";
@@ -468,6 +468,16 @@ function WorkflowForm({ yaml, w, settings, onChange }: FormProps) {
       </Labelled>
       <Labelled label="Description" tip="Shown on the Workflows page">
         <AutoTextarea rows={2} value={w.description} onChange={(e) => onChange(doc.setExact(yaml, ["description"], e.target.value))} />
+      </Labelled>
+      <Labelled label="Category" tip="A coloured label on the workflow and its runs">
+        <select value={w.category ?? ""} onChange={(e) => set(["category"], e.target.value)}>
+          <option value="">Uncategorised</option>
+          {categories.map((category) => (
+            <option key={category} value={category}>
+              {categoryLabels[category]}
+            </option>
+          ))}
+        </select>
       </Labelled>
       <Labelled label="Where it works" tip="The folder the steps run in. A repo gets its own worktree and branch unless you say otherwise at the start">
         <select value={w.workspace} onChange={(e) => set(["workspace"], e.target.value)}>

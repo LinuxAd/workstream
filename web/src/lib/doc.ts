@@ -1,7 +1,7 @@
 // Edits a workflow's YAML through its syntax tree, so comments, ordering and
 // formatting survive changes made in the visual builder.
 import { type Document, isMap, isScalar, isSeq, parseDocument, type YAMLMap, type YAMLSeq } from "yaml";
-import type { StepDef, StepType, Workflow } from "./api";
+import type { Category, StepDef, StepType, Workflow } from "./api";
 
 export type Path = (string | number)[];
 
@@ -23,6 +23,7 @@ export function read(yaml: string): Workflow | null {
   return {
     name: String(w.name ?? ""),
     description: String(w.description ?? ""),
+    category: w.category ? (String(w.category) as Category) : undefined,
     tags: list(w.tags),
     inputs: list(w.inputs),
     workspace: w.workspace ?? "scratch",

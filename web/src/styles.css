@@ -126,6 +126,14 @@ textarea.prompt { line-height: 1.6; }
 .badge.waiting { color: var(--turn); }
 .badge.succeeded { color: var(--good); }
 .badge.failed { color: var(--bad); }
+.category-badge { --category-ink: var(--muted); --category-soft: var(--sunken); padding: 2px 8px; border-radius: 999px; background: var(--category-soft); color: var(--category-ink); line-height: 1.4; }
+.category-badge[data-category="wellness"] { --category-ink: light-dark(#0c6b57, #71d6ba); --category-soft: light-dark(#e0f3ed, #15372f); }
+.category-badge[data-category="gaming"] { --category-ink: light-dark(#6d46ad, #c3a2ff); --category-soft: light-dark(#efe7fa, #2b2140); }
+.category-badge[data-category="programming"] { --category-ink: light-dark(#245ca6, #91bcff); --category-soft: light-dark(#e7effa, #1b2b43); }
+.category-badge[data-category="work"] { --category-ink: light-dark(#4c5964, #c1ccd5); --category-soft: light-dark(#e9edf0, #293038); }
+.category-badge[data-category="life advice"] { --category-ink: light-dark(#98385f, #f39ac1); --category-soft: light-dark(#fae8f0, #3c202e); }
+.category-badge[data-category="brainstorming"] { --category-ink: light-dark(#6f5d00, #e7d776); --category-soft: light-dark(#f5f0d7, #343018); }
+.category-badge[data-category="problem solving"] { --category-ink: light-dark(#086879, #67d5e4); --category-soft: light-dark(#e0f3f5, #14353a); }
 
 /* Dialogs, toasts, menus */
 dialog { width: min(480px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); padding: 20px 22px; box-shadow: 0 24px 64px rgb(0 0 0 / 0.25); }
@@ -157,7 +165,7 @@ dialog footer .muted { margin-right: auto; }
 .run-main .muted, .run-line, .run-side .muted { font-size: 13.5px; }
 .run-row.waiting .run-line { color: var(--turn); font-weight: 600; }
 .run-row.failed .run-line { color: var(--bad); }
-.run-side { display: flex; flex-direction: column; align-items: flex-end; }
+.run-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .progress { display: flex; gap: 3px; }
 .progress i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
 .progress .succeeded { background: var(--good); }
@@ -171,6 +179,7 @@ dialog footer .muted { margin-right: auto; }
 .source > header .muted { font-size: 13.5px; display: inline-flex; align-items: center; gap: 4px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
 .card { display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.card-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .card h3 { font-size: 16.5px; }
 .card > p { color: var(--muted); flex: 1; }
 .card .card-bad { flex: none; }

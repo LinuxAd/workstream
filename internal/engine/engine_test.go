@@ -134,6 +134,28 @@ func echo(_ context.Context, n int, _ harness.Request) (string, error) {
 	return fmt.Sprintf("output %d", n), nil
 }
 
+func TestRunSummaryCategory(t *testing.T) {
+	r := Run{Workflow: &workflow.Workflow{Name: "Demo", Category: "programming"}}
+	if got := r.summary().Category; got != "programming" {
+		t.Errorf("summary category = %q", got)
+	}
+
+	var restored Run
+	if err := json.Unmarshal([]byte(`{"workflow":{"name":"Old demo","steps":[]}}`), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.summary().Category; got != "" {
+		t.Errorf("legacy summary category = %q", got)
+	}
+	encoded, err := json.Marshal(restored.summary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"category"`) {
+		t.Errorf("empty category was serialised: %s", encoded)
+	}
+}
+
 func TestHandoverAndShellEnvironment(t *testing.T) {
 	f := start(t, `
 steps:

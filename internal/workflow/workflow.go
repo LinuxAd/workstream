@@ -36,6 +36,7 @@ const (
 type Workflow struct {
 	Name        string        `yaml:"name" json:"name"`
 	Description string        `yaml:"description" json:"description"`
+	Category    string        `yaml:"category" json:"category,omitempty"`
 	Tags        []string      `yaml:"tags" json:"tags"`
 	Inputs      []Field       `yaml:"inputs" json:"inputs"`
 	Workspace   string        `yaml:"workspace" json:"workspace"`
@@ -287,6 +288,7 @@ var (
 	fieldTypes  = []string{"string", "text", "select", "boolean", "number"}
 	permissions = []string{"", "read", "edit", "auto", "full"}
 	efforts     = []string{"", "low", "medium", "high", "xhigh", "max"}
+	categories  = []string{"wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"}
 )
 
 func oneOf(v string, options []string) bool {
@@ -309,6 +311,9 @@ func (w *Workflow) validate() []Issue {
 	}
 	if !oneOf(w.Workspace, []string{WorkspaceNew, WorkspaceRepo, WorkspaceScratch}) {
 		add("", "workspace must be new, repo or scratch, not %q", w.Workspace)
+	}
+	if w.Category != "" && !oneOf(w.Category, categories) {
+		add("", "category must be one of %s, not %q", strings.Join(categories, ", "), w.Category)
 	}
 	if len(w.Steps) == 0 {
 		add("", "Add at least one step")

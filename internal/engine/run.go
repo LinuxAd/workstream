@@ -200,6 +200,7 @@ type Summary struct {
 	Title       string        `json:"title"`
 	Workflow    string        `json:"workflow"`
 	WorkflowID  string        `json:"workflow_id"`
+	Category    string        `json:"category,omitempty"`
 	Project     string        `json:"project"` // the repo or project worked on; empty for scratch runs
 	Status      Status        `json:"status"`
 	CreatedAt   time.Time     `json:"created_at"`
@@ -221,7 +222,7 @@ type StepSummary struct {
 
 func (r *Run) summary() Summary {
 	s := Summary{
-		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID,
+		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID, Category: r.Workflow.Category,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
 		ParentRunID: r.ParentRunID,
 	}

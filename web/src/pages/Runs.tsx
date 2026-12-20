@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button, Empty, StatusBadge } from "../components/ui";
+import { Button, CategoryBadge, Empty, StatusBadge } from "../components/ui";
 import type { RunSummary } from "../lib/api";
 import { ago, duration, money, tilde } from "../lib/format";
 import { useClock, useStore, useTitle } from "../lib/store";
@@ -38,6 +38,7 @@ function RunRow({ run, now }: { run: RunSummary; now: number }) {
       </div>
       <Progress run={run} />
       <div className="run-side">
+        <CategoryBadge category={run.category} />
         <StatusBadge status={run.status} />
         <span className="muted">
           {run.status === "running" ? duration(run.created_at, undefined, now) : ago(run.updated_at, now)}

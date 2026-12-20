@@ -1,6 +1,18 @@
 export type Status = "pending" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled";
 export type StepType = "agent" | "shell" | "handoff" | "foreach";
 
+export const categories = ["wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"] as const;
+export type Category = (typeof categories)[number];
+export const categoryLabels: Record<Category, string> = {
+  wellness: "Wellness",
+  gaming: "Gaming",
+  programming: "Programming",
+  work: "Work",
+  "life advice": "Life advice",
+  brainstorming: "Brainstorming",
+  "problem solving": "Problem solving",
+};
+
 export interface Field {
   id: string;
   label: string;
@@ -47,6 +59,7 @@ export interface StepDef extends AgentSettings {
 export interface Workflow {
   name: string;
   description: string;
+  category?: Category;
   tags: string[] | null;
   inputs: Field[] | null;
   workspace: "new" | "repo" | "scratch";
@@ -149,6 +162,7 @@ export interface RunSummary {
   title: string;
   workflow: string;
   workflow_id: string;
+  category?: Category;
   project: string;
   status: Status;
   created_at: string;

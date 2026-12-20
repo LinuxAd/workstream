@@ -1,7 +1,7 @@
 import { CloudUpload, FolderGit2, GitBranch, Pencil, Play, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AutoTextarea, Button, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
+import { AutoTextarea, Button, CategoryBadge, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
 import { type Entry, get, post, type SourceStatus } from "../lib/api";
 import { plural, tilde } from "../lib/format";
 import { useDraft, useLoad, useStore, useTitle } from "../lib/store";
@@ -107,7 +107,10 @@ function Card({ entry }: { entry: Entry }) {
   const navigate = useNavigate();
   return (
     <article className="card">
-      <h3>{w?.name || entry.id.split("/")[1]}</h3>
+      <div className="card-heading">
+        <h3>{w?.name || entry.id.split("/")[1]}</h3>
+        {!broken && <CategoryBadge category={w?.category} />}
+      </div>
       <p>{w?.description}</p>
       {broken ? (
         <p className="card-bad">
@@ -153,7 +156,7 @@ export function WorkflowsPage() {
   if (!data) return null;
 
   const q = query.trim().toLowerCase();
-  const matches = (e: Entry) => !q || [e.id, e.workflow?.name, e.workflow?.description, ...(e.workflow?.tags ?? [])].some((t) => t?.toLowerCase().includes(q));
+  const matches = (e: Entry) => !q || [e.id, e.workflow?.name, e.workflow?.description, e.workflow?.category, ...(e.workflow?.tags ?? [])].some((t) => t?.toLowerCase().includes(q));
   const first = (e: Entry) => (e.workflow?.tags?.includes("start here") ? 0 : 1);
 
   return (

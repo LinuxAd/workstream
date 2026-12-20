@@ -5,6 +5,7 @@ A workflow is one YAML file in the `workflows/` folder of a source. Its file nam
 ```yaml
 name: Write a changelog
 description: Summarise recent commits, check the draft with me, then save it.
+category: work
 tags: [writing]
 
 inputs:
@@ -39,6 +40,20 @@ steps:
     type: shell
     run: mv CHANGELOG-draft.md CHANGELOG.md
 ```
+
+## Category
+
+An optional top-level `category` groups the workflow visually in the library and labels its runs. Choose exactly one of:
+
+- `wellness`
+- `gaming`
+- `programming`
+- `work`
+- `life advice`
+- `brainstorming`
+- `problem solving`
+
+Each has a fixed colour and a visible text label. The category is also searchable on the Workflows page. Leave it out for no badge. Runs inherit it from the workflow snapshot saved when they start, so changing the source workflow later does not change existing runs.
 
 ## Workspace
 

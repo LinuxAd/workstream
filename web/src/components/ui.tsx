@@ -1,6 +1,6 @@
 import { Ban, Check, CircleDashed, Hand, LoaderCircle, type LucideIcon, MinusCircle, Repeat, Sparkles, SquareTerminal, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
-import type { Field, Status, StepType } from "../lib/api";
+import { type Category, categoryLabels, type Field, type Status, type StepType } from "../lib/api";
 import { tip as tipProps } from "./Tips";
 
 export const stepIcon: Record<StepType, LucideIcon> = { agent: Sparkles, shell: SquareTerminal, handoff: Hand, foreach: Repeat };
@@ -28,6 +28,15 @@ export function StatusBadge({ status, children }: { status: Status; children?: R
     <span className={`badge ${status}`}>
       <StatusIcon status={status} size={13} />
       {children ?? statusText(status)}
+    </span>
+  );
+}
+
+export function CategoryBadge({ category }: { category?: Category }) {
+  if (!category) return null;
+  return (
+    <span className="badge category-badge" data-category={category}>
+      {categoryLabels[category]}
     </span>
   );
 }
