@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/LinuxAd/multi-tasker/internal/config"
 	"github.com/LinuxAd/multi-tasker/internal/engine"
 	"github.com/LinuxAd/multi-tasker/internal/library"
+	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 )
 
 func newServer(t *testing.T) (http.Handler, string) {
@@ -32,13 +34,15 @@ steps:
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: NewHub(), Port: 4400,
+	metrics := telemetry.Open(home, false)
+	t.Cleanup(metrics.Close)
+	s := &Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: NewHub(), Port: 4400, Telemetry: metrics,
 		Dist: fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}}}
 	if err := s.Library.Add(config.Source{Name: "src", Path: src}); err != nil {
 		t.Fatal(err)
 	}
 	s.Engine, err = engine.New(engine.Options{Dir: filepath.Join(home, "runs"), Harness: s.Harness, ResolveAgent: s.ResolveAgent,
-		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}})
+		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}, Telemetry: metrics})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +184,7 @@ steps: [{id: work, type: agent, harness: one, prompt: do the work}]
 	var settings struct{ Config config.Config }
 	json.Unmarshal(do(h, "GET", "/api/settings", "").Body.Bytes(), &settings)
 	settings.Config.DefaultModel = "sonnet"
+	settings.Config.Telemetry = true
 	settings.Config.Harnesses = map[string]config.Harness{
 		"one": {Command: []string{"false"}},
 		"two": {Command: []string{"echo", "continued"}},
@@ -210,6 +215,9 @@ steps: [{id: work, type: agent, harness: one, prompt: do the work}]
 	if w := do(h, "POST", base, `{"keep":true,"harness":"missing"}`); w.Code != 400 {
 		t.Fatalf("invalid continuation: %d %s", w.Code, w.Body)
 	}
+	if counts := decodeAPI[telemetry.Data](t, testAPI(t, h, "GET", "/api/telemetry", nil, 200)).Counts; counts["action/rerun"] != 0 {
+		t.Fatalf("failed continuation counted: %v", counts)
+	}
 	var before engine.Run
 	json.Unmarshal(do(h, "GET", "/api/runs/"+id, "").Body.Bytes(), &before)
 	if len(before.Steps["work"].Attempts) != 1 || before.Steps["work"].Status != engine.Failed {
@@ -217,6 +225,9 @@ steps: [{id: work, type: agent, harness: one, prompt: do the work}]
 	}
 	if w := do(h, "POST", base, `{"keep":true,"harness":"two","model":"chosen","all":true}`); w.Code != 200 {
 		t.Fatal(w.Body)
+	}
+	if counts := decodeAPI[telemetry.Data](t, testAPI(t, h, "GET", "/api/telemetry", nil, 200)).Counts; counts["action/rerun"] != 1 {
+		t.Fatalf("successful continuation not counted: %v", counts)
 	}
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var run engine.Run
@@ -276,4 +287,205 @@ else echo "$2 $3" >> '`+log+`'; fi`)
 	if err := openHerdr("/new", "My run", "run1", "shell", nil); err == nil || !strings.Contains(err.Error(), "no such folder") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+func testAPI(t *testing.T, h http.Handler, method, path string, in any, status int) []byte {
+	t.Helper()
+	var b []byte
+	if in != nil {
+		var err error
+		b, err = json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := do(h, method, path, string(b))
+	if w.Code != status {
+		t.Fatalf("%s %s: status %d, want %d: %s", method, path, w.Code, status, w.Body)
+	}
+	return w.Body.Bytes()
+}
+
+func decodeAPI[T any](t *testing.T, b []byte) T {
+	t.Helper()
+	var data T
+	if err := json.Unmarshal(b, &data); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return data
+}
+
+func telemetrySettings(t *testing.T, h http.Handler) config.Config {
+	t.Helper()
+	return decodeAPI[struct{ Config config.Config }](t, testAPI(t, h, "GET", "/api/settings", nil, 200)).Config
+}
+
+func wantTelemetry(t *testing.T, h http.Handler, starts, counts map[string]uint64) {
+	t.Helper()
+	b := testAPI(t, h, "GET", "/api/telemetry", nil, 200)
+	got := decodeAPI[telemetry.Data](t, b)
+	if got.Version != 1 || !maps.Equal(got.Starts, starts) || !maps.Equal(got.Counts, counts) || strings.Contains(string(b), "private sentinel") {
+		t.Fatalf("telemetry = %s, want version 1, starts %v and counts %v, with no private content", b, starts, counts)
+	}
+}
+
+func waitForRun(t *testing.T, h http.Handler, path string, ready func(engine.Run) bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b := testAPI(t, h, "GET", path, nil, 200)
+		if ready(decodeAPI[engine.Run](t, b)) {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("run did not reach expected state: %s", b)
+		}
+	}
+}
+
+func TestTelemetryAPI(t *testing.T) {
+	h, _ := newServer(t)
+	settings := telemetrySettings(t, h)
+	if settings.Telemetry {
+		t.Fatal("telemetry must default off")
+	}
+	feedback := func(choice string, status int) {
+		t.Helper()
+		testAPI(t, h, "POST", "/api/telemetry/missing", map[string]string{"choice": choice}, status)
+	}
+	run := func() {
+		t.Helper()
+		in := map[string]any{"source": "src", "name": "t", "inputs": map[string]string{"what": "private sentinel"}}
+		started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/runs", in, 200))
+		path := "/api/runs/" + started.ID
+		waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Waiting })
+		testAPI(t, h, "POST", path+"/steps/ok/approve", map[string]string{}, 200)
+	}
+	feedback("other", 400)
+	run()
+	wantTelemetry(t, h, nil, nil)
+	settings.Telemetry = true
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	feedback("private sentinel", 400)
+	feedback("other", 200)
+	run()
+	starts := map[string]uint64{"root/scratch/0/1/1/0/linear": 1}
+	counts := map[string]uint64{"missing/other": 1, "action/approve": 1, "outcome/root/succeeded": 1}
+	wantTelemetry(t, h, starts, counts)
+	settings.Telemetry = false
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	feedback("other", 400)
+	run()
+	wantTelemetry(t, h, starts, counts)
+	testAPI(t, h, "DELETE", "/api/telemetry", nil, 200)
+	wantTelemetry(t, h, nil, nil)
+}
+
+func TestTelemetryWorkflowSaves(t *testing.T) {
+	h, _ := newServer(t)
+	settings := telemetrySettings(t, h)
+	settings.Telemetry = true
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	path := "/api/workflows/src/another"
+	in := map[string]any{"create": true, "yaml": "name: private sentinel\nsteps: [{id: ok, type: handoff}]"}
+	testAPI(t, h, "PUT", path, in, 200)
+	testAPI(t, h, "PUT", path, in, 400) // duplicate create
+	wantTelemetry(t, h, nil, map[string]uint64{"workflow/create": 1})
+	in["create"] = false
+	in["yaml"] = "name: Edited\nsteps: [{id: ok, type: handoff}]"
+	testAPI(t, h, "PUT", path, in, 200)
+	testAPI(t, h, "PUT", "/api/workflows/missing/another", in, 404)
+	wantTelemetry(t, h, nil, map[string]uint64{"workflow/create": 1, "workflow/edit": 1})
+}
+
+func TestTelemetryDrafts(t *testing.T) {
+	h, _ := newServer(t)
+	settings := telemetrySettings(t, h)
+	settings.Telemetry = true
+	valid := "name: Draft\nsteps: [{id: ok, type: handoff}]"
+	settings.Harnesses = map[string]config.Harness{
+		"succeeded": {Command: []string{"printf", "%s", valid}},
+		"invalid":   {Command: []string{"printf", "%s", "private sentinel: not a workflow"}},
+		"failed":    {Command: []string{"sh", "-c", "echo 'private sentinel' >&2; exit 1"}},
+	}
+	want := map[string]uint64{}
+	for _, kind := range []string{"new", "revise"} {
+		for _, outcome := range []string{"succeeded", "invalid", "failed"} {
+			t.Run(kind+"/"+outcome, func(t *testing.T) {
+				settings.DefaultHarness = outcome
+				testAPI(t, h, "PUT", "/api/settings", settings, 200)
+				in := map[string]string{"request": " \n "}
+				if kind == "revise" {
+					in["current"] = valid
+				}
+				testAPI(t, h, "POST", "/api/draft", in, 400)
+				wantTelemetry(t, h, nil, want)
+				in["request"] = "private sentinel"
+				if outcome == "failed" {
+					testAPI(t, h, "POST", "/api/draft", in, 400)
+				} else {
+					draft := decodeAPI[checked](t, testAPI(t, h, "POST", "/api/draft", in, 200))
+					if (len(draft.Issues) > 0) != (outcome == "invalid") {
+						t.Fatalf("unexpected draft issues: %v", draft.Issues)
+					}
+				}
+				want["draft/"+kind+"/"+outcome] = 1
+				wantTelemetry(t, h, nil, want)
+			})
+		}
+	}
+}
+
+func TestTelemetryStepActions(t *testing.T) {
+	h, _ := newServer(t)
+	settings := telemetrySettings(t, h)
+	settings.DefaultHarness = "test"
+	// The agent asks a question once per workspace, then reaches the handoff.
+	settings.Harnesses = map[string]config.Harness{"test": {Command: []string{"sh", "-c", `
+if [ -e asked ]; then echo done; else touch asked; echo 'NEEDS HUMAN: Which region?'; fi`}}}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	const src = `
+name: Action test
+steps:
+  - {id: agent, type: agent, prompt: go}
+  - {id: review, type: handoff, revise: agent, fields: [{id: result, required: true}]}
+  - {id: check, type: shell, run: exit 1}
+`
+	testAPI(t, h, "PUT", "/api/workflows/src/actions", map[string]any{"yaml": src, "create": true}, 200)
+	settings.Telemetry = true
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/runs", map[string]string{"source": "src", "name": "actions"}, 200))
+	path := "/api/runs/" + started.ID
+	action := func(step, action string, in map[string]any, status int) {
+		t.Helper()
+		testAPI(t, h, "POST", path+"/steps/"+step+"/"+action, in, status)
+	}
+	starts := map[string]uint64{"root/scratch/1/1/1/0/linear": 1}
+	counts := map[string]uint64{}
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Steps["agent"].Question != "" })
+	action("agent", "answer", map[string]any{"text": " "}, 400)
+	action("check", "rerun", map[string]any{}, 400) // dependencies not finished
+	action("agent", "unknown", map[string]any{}, 404)
+	wantTelemetry(t, h, starts, counts)
+	action("agent", "answer", map[string]any{"text": "private sentinel"}, 200)
+	counts["action/answer"] = 1
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Steps["review"].Status == engine.Waiting })
+	action("review", "approve", map[string]any{}, 400) // missing required field
+	action("review", "revise", map[string]any{}, 400)  // empty feedback
+	wantTelemetry(t, h, starts, counts)
+	action("review", "revise", map[string]any{"text": "private sentinel"}, 200)
+	counts["action/revise"] = 1
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Steps["review"].Status == engine.Waiting })
+	action("review", "approve", map[string]any{"fields": map[string]string{"result": "private sentinel"}}, 200)
+	counts["action/approve"] = 1
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Failed })
+	counts["outcome/root/failed"] = 1
+	wantTelemetry(t, h, starts, counts)
+	action("check", "rerun", map[string]any{}, 200)
+	counts["action/rerun"] = 1
+	waitForRun(t, h, path, func(r engine.Run) bool { return r.Status == engine.Failed })
+	counts["outcome/root/failed"] = 2
+	wantTelemetry(t, h, starts, counts)
+	action("check", "accept", map[string]any{}, 200)
+	counts["outcome/root/succeeded"] = 1
+	wantTelemetry(t, h, starts, counts) // accept changes the outcome, not the action counts
 }

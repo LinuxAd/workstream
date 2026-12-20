@@ -179,6 +179,12 @@ runs/<id>/events/<step>.<attempt>.jsonl
 worktrees/<id>/
 ```
 
+### Local usage telemetry
+
+Telemetry is off by default and only collected after opting in in Settings. It stays in `telemetry.json` under the Workstream home, with owner-only permissions; there is no upload or tracking identifier. Settings can inspect, export versioned JSON, and clear counts. Disabling retains existing counts until cleared. There is no history backfill.
+
+Starts are grouped by root/child, workspace kind, step counts (0, 1, 2–3, 4+) for agent/shell/handoff/foreach, and whether the graph branches (multiple roots, fan-out or fan-in). Outcomes count transitions to succeeded, failed or cancelled, including another outcome after a run is resumed. Counters also cover successful workflow creates/edits and approve/revise/answer/rerun actions, automatic check retries, and new/revise draft requests by valid, invalid or failed outcome. Empty draft requests are validation failures, not requests. Optional fixed-choice missing-feature counts are recorded only when enabled. No workflow names, IDs, paths, content, prompts, inputs, outputs, errors or event timestamps are stored, even hashed. Counters are not unique users or proof of demand. Writes are asynchronous and coalesced; abrupt exit or disk failure can lose counts without stopping runs.
+
 ### Harnesses
 
 Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md`, skills and permission rules still load. There is a setting to turn hooks on.
@@ -229,7 +235,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with Claude** | Describe a task, get a validated workflow to edit |
-| **Settings** | Projects folder, defaults, sources, harnesses, notifications |
+| **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
 
 Controls explain themselves on hover, or on keyboard focus: what a button does, and why it is disabled. Anything needed to make a choice is written on the page instead.
 

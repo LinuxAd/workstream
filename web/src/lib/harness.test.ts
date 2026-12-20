@@ -11,6 +11,7 @@ const config: Config = {
   max_parallel: 4,
   notifications: false,
   claude_hooks: false,
+  telemetry: false,
   harnesses: {
     pi: { command: ["pi", "-p"] },
     other: { command: ["agent", "--model", "{{model}}", "{{prompt}}"] },

@@ -96,6 +96,10 @@ With Herdr selected, new runs open their own spaces automatically, with one read
 - Runs on an existing repo use a separate worktree and branch by default.
 - Workflows can run shell commands. Read any that you did not write before running them.
 
+## Local usage telemetry
+
+Settings can opt in to coarse local usage counts and an optional fixed-choice “What’s missing?” response. Nothing is sent anywhere automatically. Inspect, export or clear the counts in Settings; turning collection off keeps them until cleared. Workflow names, content, paths, identifiers and timestamps are not collected. The [specification](docs/SPEC.md#local-usage-telemetry) describes the counters and their limits.
+
 ## Development
 
 ```sh

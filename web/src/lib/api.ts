@@ -197,7 +197,14 @@ export interface Config {
   max_parallel: number;
   notifications: boolean;
   claude_hooks: boolean;
+  telemetry: boolean;
   harnesses: Record<string, { command: string[] }> | null;
+}
+
+export interface Telemetry {
+  version: number;
+  starts: Record<string, number>;
+  counts: Record<string, number>;
 }
 
 export interface Settings {

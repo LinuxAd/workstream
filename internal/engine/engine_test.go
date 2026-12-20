@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 	"github.com/LinuxAd/multi-tasker/internal/workflow"
 	"github.com/LinuxAd/multi-tasker/internal/workspace"
 )
@@ -43,16 +45,33 @@ func (s *scripted) Run(ctx context.Context, req harness.Request, emit func(harne
 }
 
 type fixture struct {
-	t   *testing.T
-	e   *Engine
-	h   *scripted
-	dir string
-	ws  string
+	t       *testing.T
+	e       *Engine
+	h       *scripted
+	dir     string
+	ws      string
+	metrics *telemetry.Store
+}
+
+func newFixture(t *testing.T, fn func(context.Context, int, harness.Request) (string, error)) *fixture {
+	f := &fixture{t: t, h: &scripted{resumes: true, fn: fn}, dir: t.TempDir(), ws: t.TempDir()}
+	f.metrics = telemetry.Open(f.dir, true)
+	t.Cleanup(f.metrics.Close)
+	return f
+}
+
+func (f *fixture) wantTelemetry(starts, counts map[string]uint64) {
+	f.t.Helper()
+	got := f.metrics.Snapshot()
+	if !maps.Equal(got.Starts, starts) || !maps.Equal(got.Counts, counts) {
+		f.t.Fatalf("telemetry = %+v, want starts %v and counts %v", got, starts, counts)
+	}
 }
 
 func (f *fixture) open() {
 	e, err := New(Options{
 		Dir:         f.dir,
+		Telemetry:   f.metrics,
 		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
 		MaxParallel: func() int { return 2 },
 		OnUpdate:    func(Update) {},
@@ -66,7 +85,7 @@ func (f *fixture) open() {
 
 func start(t *testing.T, src string, fn func(ctx context.Context, n int, req harness.Request) (string, error)) *fixture {
 	t.Helper()
-	f := &fixture{t: t, h: &scripted{resumes: true, fn: fn}, dir: t.TempDir(), ws: t.TempDir()}
+	f := newFixture(t, fn)
 	f.open()
 	t.Cleanup(func() { f.e.Close() })
 	w, issues := workflow.Parse([]byte("name: T\ninputs: [{id: idea, default: x}]\n" + src))
@@ -227,6 +246,9 @@ func TestCheckLoopFixes(t *testing.T) {
 	if r.Steps["test"].Loops != 0 {
 		t.Error("loops not cleared after passing")
 	}
+	f.wantTelemetry(map[string]uint64{"root/other/1/1/0/0/linear": 1}, map[string]uint64{
+		"check/retry": 1, "outcome/root/succeeded": 1,
+	})
 }
 
 func TestCheckLoopStopsAtLimitAndCanBeAccepted(t *testing.T) {
@@ -238,8 +260,11 @@ func TestCheckLoopStopsAtLimitAndCanBeAccepted(t *testing.T) {
 	if !strings.Contains(r.Steps["test"].Error, "exited with code 1") {
 		t.Errorf("error = %q", r.Steps["test"].Error)
 	}
+	starts := map[string]uint64{"root/other/1/1/0/0/linear": 1}
+	f.wantTelemetry(starts, map[string]uint64{"check/retry": 2, "outcome/root/failed": 1})
 	f.must(f.e.Accept("r", "test"))
 	f.wait(Succeeded)
+	f.wantTelemetry(starts, map[string]uint64{"check/retry": 2, "outcome/root/failed": 1, "outcome/root/succeeded": 1})
 }
 
 func TestVerdictLoop(t *testing.T) {
@@ -343,6 +368,11 @@ func TestCancelThenContinue(t *testing.T) {
 	if req := f.h.requests[1]; req.SessionID != "session-1" || !strings.Contains(req.Prompt, "interrupted") {
 		t.Errorf("request = %+v", req)
 	}
+	starts := map[string]uint64{"root/other/1/1/0/0/linear": 1}
+	f.wantTelemetry(starts, map[string]uint64{"outcome/root/cancelled": 1, "outcome/root/succeeded": 1})
+	f.must(f.e.Rerun("r", "b", false, ""))
+	f.wait(Succeeded)
+	f.wantTelemetry(starts, map[string]uint64{"outcome/root/cancelled": 1, "outcome/root/succeeded": 2})
 }
 
 func TestRestart(t *testing.T) {
@@ -350,12 +380,26 @@ func TestRestart(t *testing.T) {
 	for f.run().Steps["a"].session() == "" {
 		time.Sleep(time.Millisecond)
 	}
+	w, issues := workflow.Parse([]byte("name: Finished\nsteps: [{id: ok, type: handoff}]"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	f.must(f.e.Start("finished", "Finished", "s/finished", w, nil, workspace.Workspace{Path: f.ws}))
+	f.must(f.e.Approve("finished", "ok", "", nil))
+	before := f.metrics.Snapshot()
+	// Restore the on-disk snapshot from before orderly shutdown to model a crash.
+	path := filepath.Join(f.dir, "r", "run.json")
+	running, err := os.ReadFile(path)
+	f.must(err)
 	f.e.Close()
+	f.must(os.WriteFile(path, running, 0o600))
 	f.open()
 	r := f.wait(Failed)
 	if !strings.Contains(r.Steps["a"].Error, "Interrupted") {
 		t.Errorf("error = %q", r.Steps["a"].Error)
 	}
+	// Neither the completed run nor the startup failure is a new event.
+	f.wantTelemetry(before.Starts, before.Counts)
 	f.must(f.e.Rerun("r", "a", true, ""))
 	f.wait(Succeeded)
 	if f.h.requests[1].SessionID != "session-1" {
@@ -398,7 +442,7 @@ func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx c
 	t.Helper()
 	var started []string
 	var smu sync.Mutex
-	f := &fixture{t: t, h: &scripted{resumes: true, fn: fn}, dir: t.TempDir(), ws: t.TempDir()}
+	f := newFixture(t, fn)
 	childW, issues := workflow.Parse([]byte(childYAML))
 	if len(issues) > 0 {
 		t.Fatal(issues)
@@ -407,6 +451,7 @@ func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx c
 		Dir:         f.dir,
 		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
 		MaxParallel: func() int { return 4 },
+		Telemetry:   f.metrics,
 		OnUpdate:    func(Update) {},
 		Notify:      func(Summary, string) {},
 		StartChild: func(parent Run, stepID, ref, title string, inputs map[string]string) (string, error) {
@@ -485,6 +530,8 @@ steps:
 	if !strings.Contains(r.Steps["each"].Output, "alpha") || !strings.Contains(r.Steps["each"].Output, "beta") {
 		t.Errorf("output = %q", r.Steps["each"].Output)
 	}
+	f.wantTelemetry(map[string]uint64{"root/other/2-3/0/0/1/linear": 1, "child/other/1/0/0/0/linear": 2},
+		map[string]uint64{"outcome/root/succeeded": 1, "outcome/child/succeeded": 2})
 }
 
 func TestForeachParallelAndEmpty(t *testing.T) {
@@ -556,6 +603,8 @@ steps:
 	if r.Steps["each"].Children[0].Status != Succeeded || r.Steps["each"].Children[1].Status != Failed {
 		t.Errorf("children = %+v", r.Steps["each"].Children)
 	}
+	f.wantTelemetry(map[string]uint64{"root/other/0/0/0/1/linear": 1, "child/other/1/0/0/0/linear": 2},
+		map[string]uint64{"outcome/root/failed": 1, "outcome/child/succeeded": 1, "outcome/child/failed": 1})
 }
 
 func TestForeachWaitsForChildHandoff(t *testing.T) {

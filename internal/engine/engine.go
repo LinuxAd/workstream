@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/LinuxAd/multi-tasker/internal/harness"
+	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 	"github.com/LinuxAd/multi-tasker/internal/workflow"
 	"github.com/LinuxAd/multi-tasker/internal/workspace"
 )
@@ -51,6 +52,7 @@ type Options struct {
 	ResolveAgent func(harness, model string) (string, string)
 	MaxParallel  func() int
 	OnUpdate     func(Update)
+	Telemetry    *telemetry.Store
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -70,11 +72,12 @@ type Engine struct {
 	slots   *sync.Cond
 	childCh chan struct{} // closed and replaced whenever a run changes state
 	closed  bool
+	loading bool
 	wg      sync.WaitGroup
 }
 
 func New(opt Options) (*Engine, error) {
-	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}, childCh: make(chan struct{})}
+	e := &Engine{opt: opt, runs: map[string]*Run{}, cancels: map[string]context.CancelCauseFunc{}, childCh: make(chan struct{}), loading: true}
 	e.slots = sync.NewCond(&e.mu)
 	paths, err := filepath.Glob(filepath.Join(opt.Dir, "*", "run.json"))
 	if err != nil {
@@ -104,6 +107,7 @@ func New(opt Options) (*Engine, error) {
 			e.advance(r) // a step may have finished just before the stop
 		}
 	}
+	e.loading = false
 	return e, nil
 }
 
@@ -168,6 +172,7 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.runs[id] = r
+	e.opt.Telemetry.Start(parentID != "", ws.Type, w)
 	e.advance(r)
 	if e.opt.WatchRun != nil && !orchestrates(w) {
 		sum, dir := r.summary(), e.runDir(id)
@@ -237,6 +242,13 @@ func (e *Engine) changed(r *Run, was Status) {
 	sum := r.summary()
 	e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 	if r.Status != was && !e.closed {
+		if !e.loading && (r.Status == Succeeded || r.Status == Failed || r.Status == Cancelled) {
+			kind := "root"
+			if r.ParentRunID != "" {
+				kind = "child"
+			}
+			e.opt.Telemetry.Count("outcome/" + kind + "/" + string(r.Status))
+		}
 		switch r.Status {
 		case Succeeded:
 			e.notify(r, "Finished")
@@ -770,6 +782,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 	finish(s, Failed, upperFirst(msg))
 	if errors.Is(err, errCheck) && def.OnFail != nil {
 		if s.Loops < def.OnFail.Max {
+			e.opt.Telemetry.Count("check/retry")
 			s.Loops++
 			e.sendBack(r, def.OnFail.Retry, FollowUp{ReasonCheck, fmt.Sprintf(
 				"The later step %q failed (%s). This is fix %d of at most %d. Its output:\n\n%s",

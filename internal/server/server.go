@@ -24,17 +24,20 @@ import (
 	"github.com/LinuxAd/multi-tasker/internal/engine"
 	"github.com/LinuxAd/multi-tasker/internal/harness"
 	"github.com/LinuxAd/multi-tasker/internal/library"
+	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 	"github.com/LinuxAd/multi-tasker/internal/workflow"
 	"github.com/LinuxAd/multi-tasker/internal/workspace"
 )
 
 type Server struct {
-	Config  *config.Store
-	Library *library.Library
-	Engine  *engine.Engine
-	Hub     *Hub
-	Dist    fs.FS
-	Port    int
+	Config     *config.Store
+	Library    *library.Library
+	Engine     *engine.Engine
+	Hub        *Hub
+	Dist       fs.FS
+	Port       int
+	Telemetry  *telemetry.Store
+	settingsMu sync.Mutex
 }
 
 // Hub passes engine updates to connected browsers.
@@ -132,7 +135,15 @@ func (s *Server) Handler() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.Library.Save(r.PathValue("source"), r.PathValue("name"), in.YAML, in.Create)
+		err = s.Library.Save(r.PathValue("source"), r.PathValue("name"), in.YAML, in.Create)
+		if err == nil {
+			key := "workflow/edit"
+			if in.Create {
+				key = "workflow/create"
+			}
+			s.Telemetry.Count(key)
+		}
+		return nil, err
 	})
 	api("DELETE /api/workflows/{source}/{name}", func(r *http.Request) (any, error) {
 		return nil, s.Library.Delete(r.PathValue("source"), r.PathValue("name"))
@@ -172,6 +183,17 @@ func (s *Server) Handler() http.Handler {
 
 	api("GET /api/settings", s.settings)
 	api("PUT /api/settings", s.saveSettings)
+	api("GET /api/telemetry", func(*http.Request) (any, error) { return s.Telemetry.Snapshot(), nil })
+	api("DELETE /api/telemetry", func(*http.Request) (any, error) { return nil, s.Telemetry.Clear() })
+	api("POST /api/telemetry/missing", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			Choice string `json:"choice"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Telemetry.Missing(in.Choice)
+	})
 	api("GET /api/repos", s.repos)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", http.StatusNotFound) })
@@ -440,26 +462,32 @@ func (s *Server) stepAction(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	run, step := r.PathValue("run"), r.PathValue("step")
-	switch r.PathValue("action") {
+	run, step, action := r.PathValue("run"), r.PathValue("step"), r.PathValue("action")
+	switch action {
 	case "approve":
-		return nil, s.Engine.Approve(run, step, in.Text, in.Fields)
+		err = s.Engine.Approve(run, step, in.Text, in.Fields)
 	case "revise":
-		return nil, s.Engine.Revise(run, step, in.Text)
+		err = s.Engine.Revise(run, step, in.Text)
 	case "answer":
-		return nil, s.Engine.Answer(run, step, in.Text)
+		err = s.Engine.Answer(run, step, in.Text)
 	case "rerun":
 		if in.Harness != nil || in.Model != nil || in.All {
 			if !in.Keep {
 				return nil, errors.New("Harness and model choices require continuing the agent")
 			}
-			return nil, s.Engine.Continue(run, step, in.Text, engine.ContinueOptions{Harness: in.Harness, Model: in.Model, All: in.All})
+			err = s.Engine.Continue(run, step, in.Text, engine.ContinueOptions{Harness: in.Harness, Model: in.Model, All: in.All})
+		} else {
+			err = s.Engine.Rerun(run, step, in.Keep, in.Text)
 		}
-		return nil, s.Engine.Rerun(run, step, in.Keep, in.Text)
 	case "accept":
 		return nil, s.Engine.Accept(run, step)
+	default:
+		return nil, engine.ErrNotFound
 	}
-	return nil, engine.ErrNotFound
+	if err == nil {
+		s.Telemetry.Count("action/" + action)
+	}
+	return nil, err
 }
 
 func (s *Server) inWorkspace(fn func(workspace.Workspace, *http.Request) (any, error)) handler {
@@ -570,6 +598,11 @@ func (s *Server) draft(r *http.Request) (any, error) {
 	if strings.TrimSpace(in.Request) == "" {
 		return nil, errors.New("Describe what the workflow should do")
 	}
+	kind, outcome := "new", "failed"
+	if in.Current != "" {
+		kind = "revise"
+	}
+	defer func() { s.Telemetry.Count("draft/" + kind + "/" + outcome) }()
 	h, err := s.Harness("")
 	if err != nil {
 		return nil, err
@@ -598,6 +631,10 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		src := fenced(res.Output)
 		c := check(src)
 		if len(c.Issues) == 0 || try == 1 {
+			outcome = "succeeded"
+			if len(c.Issues) != 0 {
+				outcome = "invalid"
+			}
 			return map[string]any{"yaml": src, "issues": c.Issues}, nil
 		}
 		var list strings.Builder
@@ -727,11 +764,17 @@ func (s *Server) saveSettings(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.Config.Update(func(c *config.Config) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	err = s.Config.Update(func(c *config.Config) error {
 		in.Sources = c.Sources // changed only through /api/sources
 		*c = in
 		return nil
 	})
+	if err == nil {
+		s.Telemetry.SetEnabled(in.Telemetry)
+	}
+	return nil, err
 }
 
 // repos lists the git repositories directly inside the projects folder, most

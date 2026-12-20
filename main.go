@@ -22,6 +22,7 @@ import (
 	"github.com/LinuxAd/multi-tasker/internal/engine"
 	"github.com/LinuxAd/multi-tasker/internal/library"
 	"github.com/LinuxAd/multi-tasker/internal/server"
+	"github.com/LinuxAd/multi-tasker/internal/telemetry"
 	"github.com/LinuxAd/multi-tasker/internal/workflow"
 	"github.com/LinuxAd/multi-tasker/web"
 )
@@ -109,13 +110,16 @@ func serve(port int, open bool) error {
 		return err
 	}
 
-	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port}
+	metrics := telemetry.Open(cfg.Home, cfg.Get().Telemetry)
+	defer metrics.Close()
+	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port, Telemetry: metrics}
 	s.Engine, err = engine.New(engine.Options{
 		Dir:          filepath.Join(cfg.Home, "runs"),
 		Harness:      s.Harness,
 		ResolveAgent: s.ResolveAgent,
 		MaxParallel:  func() int { return cfg.Get().MaxParallel },
 		OnUpdate:     s.Hub.Publish,
+		Telemetry:    metrics,
 		Notify: func(run engine.Summary, message string) {
 			if cfg.Get().Notifications {
 				notify(run.Title, message)

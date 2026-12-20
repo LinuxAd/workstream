@@ -22,6 +22,7 @@ type Config struct {
 	MaxParallel    int                `yaml:"max_parallel" json:"max_parallel"`
 	Notifications  bool               `yaml:"notifications" json:"notifications"`
 	ClaudeHooks    bool               `yaml:"claude_hooks" json:"claude_hooks"`
+	Telemetry      bool               `yaml:"telemetry" json:"telemetry"`
 	Sources        []Source           `yaml:"sources" json:"sources"`
 	Harnesses      map[string]Harness `yaml:"harnesses" json:"harnesses"`
 }

@@ -1,7 +1,7 @@
 import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
-import { type Config, del, get, put, type Settings, type SourceStatus } from "../lib/api";
+import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
 import { plural, tilde } from "../lib/format";
 import { useLoad, useStore, useTitle } from "../lib/store";
 import { AddSource } from "./Workflows";
@@ -104,6 +104,8 @@ export function SettingsPage() {
   const sources = useLoad(() => get<SourceStatus[]>("/sources"), []);
   const [form, setForm] = useState<Config | null>(null);
   const [adding, setAdding] = useState(false);
+  const [missing, setMissing] = useState("scheduled_runs");
+  const telemetry = useLoad(() => get<Telemetry>("/telemetry"), []);
   useTitle("Settings");
   useEffect(() => {
     if (settings.data) setForm(settings.data.config);
@@ -180,6 +182,37 @@ export function SettingsPage() {
           </Switch>
           <span className="help">Off by default, because plugins that tell Claude to check with you first can stall unattended steps. CLAUDE.md, skills and permission rules always apply.</span>
         </div>
+      </section>
+
+      <section className="panel">
+        <h2>Local usage telemetry</h2>
+        <p className="muted">Optional coarse counts of workflow shapes, outcomes, authoring and actions. Stored only on this computer; nothing is uploaded. No workflow content, names, paths or identifiers are collected. Turning this off keeps existing counts until you clear them.</p>
+        <Switch checked={saved.telemetry} onChange={(v) => save({ telemetry: v })}>Collect local usage counts</Switch>
+        <details>
+          <summary onClick={() => telemetry.reload()}>Inspect counts</summary>
+          {telemetry.error ? <p>{telemetry.error}</p> : <pre>{JSON.stringify(telemetry.data, null, 2)}</pre>}
+        </details>
+        <div className="inline-form">
+          <Button onClick={() => attempt(async () => {
+            const data = await get<Telemetry>("/telemetry");
+            const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "workstream-telemetry.json";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          })}>Export JSON</Button>
+          <ConfirmButton confirm="Clear counts?" onClick={() => attempt(() => del("/telemetry"), "Counts cleared").then(telemetry.reload)}>Clear counts</ConfirmButton>
+        </div>
+        <Labelled label="What’s missing?" help="Optional fixed-choice count, stored locally with the other telemetry.">
+          <select value={missing} onChange={(e) => setMissing(e.target.value)} disabled={!saved.telemetry}>
+            <option value="scheduled_runs">Scheduled runs</option>
+            <option value="reusable_steps">Reusable steps</option>
+            <option value="inputs_integrations">More inputs or integrations</option>
+            <option value="other">Other</option>
+          </select>
+        </Labelled>
+        <Button disabled={!saved.telemetry} tip={!saved.telemetry ? "Enable local usage counts first" : undefined} onClick={() => attempt(() => post("/telemetry/missing", { choice: missing }), "Choice recorded").then(telemetry.reload)}>Record choice</Button>
       </section>
 
       <Harnesses config={saved} found={settings.data.found} save={save} />
