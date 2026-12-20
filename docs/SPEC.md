@@ -242,7 +242,7 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 | `repo-review` | Three parallel reviewers, merged findings, choose what to fix, fix, check, approve, deliver |
 | `research` | Parallel angles, synthesis, handoff, final report |
 
-**Deliver** is a choice on the last approval, made with the diff in view: keep the commits local (default), open a pull request, or push to main **(call)**. The push is a shell step, so it does not depend on a harness allowing an agent to push to a default branch. It finds the remote's default branch, rebases and runs the checks again if that branch has moved on, and never forces. A conflict fails the step and leaves the branch as it was. `idea-to-project` has no such choice, because a new project has no remote.
+**Deliver** is a choice on the last approval, made with the diff in view: keep the commits local (default), open a pull request, or push to main **(call)**. The push is a shell step, so it does not depend on a harness allowing an agent to push to a default branch. It finds the remote's default branch, rebases if that branch has moved on, and never forces. The checks always run just before the push, so retrying after they fail cannot push a rebased branch that is broken. A conflict fails the step and leaves the branch as it was. `idea-to-project` has no such choice, because a new project has no remote.
 
 `workstream validate <files>` checks workflows from the command line.
 
