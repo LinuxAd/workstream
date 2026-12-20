@@ -237,10 +237,12 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 |---|---|
 | `tour` | One-minute introduction to handoffs, using a small model |
 | `idea-to-project` | Brief, spec, plan, build, check loop, review loop, try it, wrap up |
-| `add-feature` | Plan, approve, build, check, review, approve, commit |
-| `fix-bug` | Reproduce, diagnose, fix, prove, approve, commit |
-| `repo-review` | Three parallel reviewers, merged findings, choose what to fix, fix |
+| `add-feature` | Plan, approve, build, check, review, approve, commit, deliver |
+| `fix-bug` | Reproduce, diagnose, fix, prove, approve, commit, deliver |
+| `repo-review` | Three parallel reviewers, merged findings, choose what to fix, fix, check, approve, deliver |
 | `research` | Parallel angles, synthesis, handoff, final report |
+
+**Deliver** is a choice on the last approval, made with the diff in view: keep the commits local (default), open a pull request, or push to main **(call)**. The push is a shell step, so it does not depend on a harness allowing an agent to push to a default branch. It finds the remote's default branch, rebases and runs the checks again if that branch has moved on, and never forces. A conflict fails the step and leaves the branch as it was. `idea-to-project` has no such choice, because a new project has no remote.
 
 `workstream validate <files>` checks workflows from the command line.
 
