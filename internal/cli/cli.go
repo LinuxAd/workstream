@@ -140,7 +140,7 @@ func (c client) show(out io.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
-	body, err := c.do(http.MethodGet, "/api/runs/"+url.PathEscape(id), nil)
+	body, err := c.run(id)
 	if err != nil {
 		return err
 	}
@@ -168,6 +168,9 @@ func (c client) show(out io.Writer, args []string) error {
 		}
 		if ask := strings.TrimSpace(engine.TerminalText(run.Ask(def.ID))); ask != "" {
 			fmt.Fprintln(out, "    "+strings.ReplaceAll(ask, "\n", "\n    "))
+		}
+		if len(def.Fields) > 0 {
+			fmt.Fprintln(out, "    "+engine.FormNotice(c.base, run.ID))
 		}
 	}
 	return nil
@@ -233,7 +236,18 @@ func (c client) message(args []string, usage, action string, required bool) erro
 		Text string `json:"text"`
 	}{text}
 	if action == "approve" {
-		// What the page sends when you approve with no form values.
+		body, err := c.run(id)
+		if err != nil {
+			return err
+		}
+		var run engine.Run
+		if err := json.Unmarshal(body, &run); err != nil {
+			return err
+		}
+		if def := run.Workflow.Step(args[1]); def != nil && len(def.Fields) > 0 {
+			return errors.New(engine.FormNotice(c.base, id))
+		}
+		// What the page sends when you approve a handoff without a form.
 		req = struct {
 			Text   string            `json:"text"`
 			Fields map[string]string `json:"fields"`
@@ -253,6 +267,11 @@ func (c client) cancel(args []string) error {
 	}
 	_, err = c.do(http.MethodPost, "/api/runs/"+url.PathEscape(id)+"/cancel", struct{}{})
 	return err
+}
+
+// run fetches one run, as the server's JSON.
+func (c client) run(id string) ([]byte, error) {
+	return c.do(http.MethodGet, "/api/runs/"+url.PathEscape(id), nil)
 }
 
 // resolve turns an id, or the start or end of one, into a run's id.

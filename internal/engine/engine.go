@@ -667,15 +667,18 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		Permissions: settings.Permissions, BudgetUSD: settings.BudgetUSD,
 	}
 	start := r.startPrompt(def)
+	// What to send when the step has no conversation to carry on.
+	fresh := start
+	if def.Session != "" {
+		fresh = "Earlier in this task you reported:\n\n" + r.Steps[def.Session].Output + "\n\n" + start
+	}
 	switch {
 	case next == nil:
-		req.Prompt = start
+		req.Prompt = fresh
 		if def.Session != "" {
 			fromDef, from := r.Workflow.Step(def.Session), r.Steps[def.Session]
 			if session := r.sessionFor(fromDef, from, settings.Harness); h.Resumes() && session != "" {
-				req.SessionID, req.Fork = session, true
-			} else {
-				req.Prompt = "Earlier in this task you reported:\n\n" + from.Output + "\n\n" + start
+				req.SessionID, req.Fork, req.Prompt = session, true, start
 			}
 		}
 	default:
@@ -691,7 +694,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			if lastOutput(s) == "" {
 				activity = e.activityTail(r.ID, def.ID, len(s.Attempts)-1)
 			}
-			req.Prompt = handoverPrompt(start, *next, lastOutput(s), activity)
+			req.Prompt = handoverPrompt(fresh, *next, lastOutput(s), activity)
 		}
 	}
 	a.Prompt = req.Prompt

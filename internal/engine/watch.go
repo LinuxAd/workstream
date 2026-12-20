@@ -18,8 +18,9 @@ import (
 
 // WatchStep mirrors saved events into a terminal. It follows the same step
 // across attempts and across Workstream restarts, until closed or deleted.
-func WatchStep(out io.Writer, dir, id string) error {
-	w := stepWatch{out: out, dir: dir, id: id}
+// base is the address of the app's page.
+func WatchStep(out io.Writer, dir, id, base string) error {
+	w := stepWatch{out: out, dir: dir, id: id, base: base}
 	fmt.Fprintf(out, "Workstream · %s\n", TerminalText(id))
 	for {
 		if err := w.refresh(); err != nil {
@@ -36,6 +37,7 @@ func WatchStep(out io.Writer, dir, id string) error {
 type stepWatch struct {
 	out         io.Writer
 	dir, id     string
+	base        string // where the app's page is
 	snapshot    os.FileInfo
 	attempts    int
 	status      string
@@ -69,14 +71,16 @@ func (w *stepWatch) refresh() error {
 		}
 		w.attempts = len(step.Attempts)
 		w.status = string(step.Status)
-		for _, message := range []string{step.Error, step.Question} {
-			if message != "" {
-				w.status += ": " + message
-			}
-		}
 		w.banner = ""
 		if step.Status == Waiting {
-			w.banner = banner(filepath.Base(w.dir), run.Workflow.Step(w.id), run.Ask(w.id))
+			// The banner says what it is waiting for.
+			w.banner = banner(w.base, filepath.Base(w.dir), run.Workflow.Step(w.id), run.Ask(w.id))
+		} else {
+			for _, message := range []string{step.Error, step.Question} {
+				if message != "" {
+					w.status += ": " + message
+				}
+			}
 		}
 		w.snapshot = info
 	}
@@ -111,7 +115,7 @@ const orange, plain = "\x1b[38;5;208m", "\x1b[0m"
 
 // banner says what a waiting step needs and which commands answer it. The
 // commands can be pasted as they are, apart from the quoted placeholder.
-func banner(run string, def *workflow.Step, ask string) string {
+func banner(base, run string, def *workflow.Step, ask string) string {
 	var b strings.Builder
 	rule := orange + strings.Repeat("─", 40) + plain + "\n"
 	b.WriteString("\n" + rule)
@@ -131,13 +135,23 @@ func banner(run string, def *workflow.Step, ask string) string {
 	if agent {
 		command("answer", ` "..."`)
 	} else {
-		command("approve", "")
+		if len(def.Fields) > 0 {
+			fmt.Fprintf(&b, "  %s\n", FormNotice(base, run))
+		} else {
+			command("approve", "")
+		}
 		if def.Revise != "" {
 			command("revise", ` "..."`)
 		}
 	}
 	b.WriteString(rule)
 	return b.String()
+}
+
+// FormNotice says why a handoff with form fields cannot be approved from a
+// terminal: the server would fill in defaults that nobody had seen.
+func FormNotice(base, run string) string {
+	return "This handoff has a form. Approve it on the page: " + strings.TrimRight(base, "/") + "/runs/" + run
 }
 
 func (w *stepWatch) readEvents() error {

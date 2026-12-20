@@ -270,6 +270,54 @@ steps:
 	}
 }
 
+// A fork was meant to carry the earlier conversation, so an attempt with no
+// session to resume must be told what came out of it.
+func TestContinuingASessionStepKeepsTheEarlierWork(t *testing.T) {
+	const earlier = "Earlier in this task you reported:\n\nthe plan is blue"
+	for _, c := range []struct {
+		name    string
+		silent  int // how many of the step's attempts end before a session id
+		harness string
+		resumed bool
+	}{
+		{"stopped before a session id", 1, "claude", false},
+		{"continued with another harness", 0, "other", false},
+		{"resumed", 0, "claude", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			planner := &scripted{resumes: true, fn: func(context.Context, int, harness.Request) (string, error) { return "the plan is blue", nil }}
+			builder := func(silent int) *scripted {
+				return &scripted{resumes: true, silent: silent, fn: func(_ context.Context, n int, req harness.Request) (string, error) {
+					if strings.Contains(req.Prompt, "carry on") {
+						return "built", nil
+					}
+					return "", errors.New("stopped early")
+				}}
+			}
+			hs := map[string]*scripted{"planner": planner, "claude": builder(c.silent), "other": builder(0)}
+			f := newContinueFixture(t, `
+steps:
+  - {id: root, type: agent, harness: planner, prompt: root}
+  - {id: next, type: agent, harness: claude, session: root, prompt: build it}
+`, hs)
+			f.wait(Failed)
+			if err := f.e.Continue("r", "next", "carry on", ContinueOptions{Harness: &c.harness}); err != nil {
+				t.Fatal(err)
+			}
+			f.wait(Succeeded)
+			requests := hs[c.harness].requests
+			req := requests[len(requests)-1]
+			want := 1
+			if c.resumed {
+				want = 0
+			}
+			if (req.SessionID != "") != c.resumed || strings.Count(req.Prompt, earlier) != want || !strings.Contains(req.Prompt, "build it") {
+				t.Errorf("session %q, prompt:\n%s", req.SessionID, req.Prompt)
+			}
+		})
+	}
+}
+
 func TestLegacySessionOwnershipIsConservative(t *testing.T) {
 	w := &workflow.Workflow{Defaults: workflow.AgentSettings{Harness: "claude"}}
 	def := &workflow.Step{ID: "a"}

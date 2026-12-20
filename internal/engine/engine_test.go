@@ -24,6 +24,7 @@ type scripted struct {
 	mu       sync.Mutex
 	requests []harness.Request
 	resumes  bool
+	silent   int // how many calls, from the first, end before a session is reported
 	fn       func(ctx context.Context, n int, req harness.Request) (string, error)
 }
 
@@ -38,7 +39,11 @@ func (s *scripted) Run(ctx context.Context, req harness.Request, emit func(harne
 	if req.SessionID != "" && !req.Fork {
 		id = req.SessionID
 	}
-	emit(harness.Event{Kind: harness.KindSession, Text: id})
+	if n <= s.silent {
+		id = ""
+	} else {
+		emit(harness.Event{Kind: harness.KindSession, Text: id})
+	}
 	emit(harness.Event{Kind: harness.KindText, Text: "working"})
 	out, err := s.fn(ctx, n, req)
 	return harness.Result{Output: out, SessionID: id, CostUSD: 1}, err

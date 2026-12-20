@@ -170,7 +170,8 @@ func TestStartRejectsBadArguments(t *testing.T) {
 
 func TestMessagesAreSentToTheStep(t *testing.T) {
 	f := newFake(t, map[string]string{
-		"GET /api/runs": runList,
+		"GET /api/runs":                                              runList,
+		"GET /api/runs/20261220-100000-aaaaaa":                       runDetail,
 		"POST /api/runs/20261220-100000-aaaaaa/steps/ask/answer":     `{}`,
 		"POST /api/runs/20261220-100000-aaaaaa/steps/review/revise":  `{}`,
 		"POST /api/runs/20261220-100000-aaaaaa/steps/review/approve": `{}`,
@@ -204,7 +205,8 @@ func TestMessagesAreSentToTheStep(t *testing.T) {
 
 func TestApproveSendsTheNote(t *testing.T) {
 	f := newFake(t, map[string]string{
-		"GET /api/runs": runList,
+		"GET /api/runs":                                              runList,
+		"GET /api/runs/20261220-100000-aaaaaa":                       runDetail,
 		"POST /api/runs/20261220-100000-aaaaaa/steps/review/approve": `{}`,
 	})
 	if _, err := f.run(t, "approve", "aaaaaa", "review", "looks", "good"); err != nil {
@@ -212,6 +214,34 @@ func TestApproveSendsTheNote(t *testing.T) {
 	}
 	if got := f.posted()[0].Body; got != `{"text":"looks good","fields":{}}` {
 		t.Errorf("posted %s", got)
+	}
+}
+
+// The server fills in a form's defaults, so approving here would agree to
+// values nobody saw.
+func TestAFormHandoffIsApprovedOnThePage(t *testing.T) {
+	const id = "20261220-100000-aaaaaa"
+	f := newFake(t, map[string]string{
+		"GET /api/runs": runList,
+		"GET /api/runs/" + id: `{"id":"` + id + `","title":"T","status":"waiting",
+			"workflow":{"steps":[{"id":"review","type":"handoff","revise":"make","message":"Deliver it?","fields":[{"id":"how","label":"How","type":"string","default":"push"}]}]},
+			"steps":{"review":{"status":"waiting","attempts":[]}}}`,
+		"POST /api/runs/" + id + "/steps/review/approve": `{}`,
+		"POST /api/runs/" + id + "/steps/review/revise":  `{}`,
+	})
+	want := "This handoff has a form. Approve it on the page: " + f.URL + "/runs/" + id
+	if _, err := f.run(t, "approve", "aaaaaa", "review", "fine"); err == nil || err.Error() != want {
+		t.Errorf("approve: got %v, want %q", err, want)
+	}
+	if got := f.posted(); len(got) != 0 {
+		t.Errorf("something was sent: %v", got)
+	}
+	out, err := f.run(t, "show", "aaaaaa")
+	if err != nil || !strings.Contains(out, "Deliver it?") || !strings.Contains(out, "    "+want+"\n") {
+		t.Errorf("show: %v\n%s", err, out)
+	}
+	if _, err := f.run(t, "revise", "aaaaaa", "review", "shorter"); err != nil || len(f.posted()) != 1 {
+		t.Errorf("revise should still work: %v, %v", err, f.posted())
 	}
 }
 

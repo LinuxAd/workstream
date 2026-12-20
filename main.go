@@ -58,7 +58,7 @@ func main() {
 		os.Exit(command(os.Args[1:]))
 	}
 	if len(os.Args) == 4 && os.Args[1] == "watch-step" {
-		if err := engine.WatchStep(os.Stdout, os.Args[2], os.Args[3]); err != nil {
+		if err := engine.WatchStep(os.Stdout, os.Args[2], os.Args[3], baseURL()); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -76,14 +76,18 @@ func main() {
 	}
 }
 
+// baseURL is where the terminal commands expect the app to be.
+func baseURL() string {
+	if base := os.Getenv("WORKSTREAM_URL"); base != "" {
+		return base
+	}
+	return "http://127.0.0.1:4400"
+}
+
 // command runs one terminal command against a running app. Wrong use exits 2,
 // and any other failure prints one line and exits 1.
 func command(args []string) int {
-	base := os.Getenv("WORKSTREAM_URL")
-	if base == "" {
-		base = "http://127.0.0.1:4400"
-	}
-	err := cli.Run(args, os.Stdout, base)
+	err := cli.Run(args, os.Stdout, baseURL())
 	var usageErr cli.UsageError
 	switch {
 	case errors.As(err, &usageErr):

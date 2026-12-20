@@ -90,7 +90,8 @@ func TestStepWatchFollowsAttemptsAndPartialWrites(t *testing.T) {
 	write(eventPath(dir, "step", 1), `{"kind":"text","text":"second"}`+"\n")
 	refresh()
 	refresh()
-	for _, text := range []string{"hello", "more", "Attempt 2", "second", "waiting: Ready?"} {
+	// The banner below the status shows the question, so the status does not.
+	for _, text := range []string{"hello", "more", "Attempt 2", "second", "[Workstream] waiting\n", "Ready?"} {
 		if strings.Count(out.String(), text) != 1 {
 			t.Errorf("expected %q once in %q", text, &out)
 		}
@@ -180,6 +181,26 @@ func TestWatchStepBannerOffersRevisionOnlyWhereThereIsSomewhereToSendWork(t *tes
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "workstream approve r1 ok") || strings.Contains(out.String(), "revise") {
+		t.Errorf("got %q", &out)
+	}
+}
+
+func TestWatchStepBannerSendsAFormToThePage(t *testing.T) {
+	runDir := filepath.Join(t.TempDir(), "r1")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"workflow":{"steps":[{"id":"ok","type":"handoff","revise":"make","fields":[{"id":"how","default":"push"}]}]},"steps":{"ok":{"status":"waiting","attempts":[]}}}`
+	if err := os.WriteFile(filepath.Join(runDir, "run.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	w := stepWatch{out: &out, dir: runDir, id: "ok", base: "http://127.0.0.1:4420"}
+	if err := w.refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "This handoff has a form. Approve it on the page: http://127.0.0.1:4420/runs/r1\n") ||
+		strings.Contains(out.String(), "workstream approve") || !strings.Contains(out.String(), `workstream revise r1 ok "..."`) {
 		t.Errorf("got %q", &out)
 	}
 }
