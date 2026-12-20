@@ -47,6 +47,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [project, setProject] = useState<string | null>(null);
   const [repo, setRepo] = useState(() => previous?.workspace.repo ?? (previous?.workspace.type === "repo" ? previous.workspace.path : localStorage.getItem("last-repo")) ?? "");
   const [inPlace, setInPlace] = useState(previous?.workspace.type === "repo" && !previous.workspace.repo);
+  const [yolo, setYolo] = useState(false);
 
   const subject = inputs.map((f) => (f.type === "text" || f.type === "string" ? values[f.id] : "")).find((v) => v?.trim()) ?? "";
   const projectName = project ?? slug(subject);
@@ -93,7 +94,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const start = () =>
     attempt(async () => {
       if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent });
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo });
       navigate(`/runs/${id}`);
     });
 
@@ -203,6 +204,11 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           </Labelled>}
         </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
+
+        <div className="labelled">
+          <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>
+          <span className="help">An agent will review handoffs, fill forms and answer questions without you, including in child runs. It may make consequential decisions and incur extra cost. Runs can still fail.</span>
+        </div>
 
         <footer className="start-foot">
           <Button kind="primary" icon={Play} tip={blocked ?? "Start the run. You can leave this page while it works"} disabled={!!blocked} onClick={start}>

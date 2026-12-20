@@ -133,6 +133,7 @@ export interface AgentChoice {
 export interface StepState {
   status: Status;
   agent_override?: AgentChoice;
+  decided_by?: "person" | "agent";
   output?: string;
   error?: string;
   question?: string;
@@ -154,6 +155,7 @@ export interface Run {
   finished_at?: string;
   steps: Record<string, StepState>;
   parent_run_id?: string;
+  yolo?: boolean;
   launch_agent?: AgentChoice;
   agent_override?: AgentChoice;
 }

@@ -34,6 +34,7 @@ type Run struct {
 	Steps       map[string]*Step    `json:"steps"`
 	ParentRunID string              `json:"parent_run_id,omitempty"`
 	ParentStep  string              `json:"parent_step,omitempty"`
+	Yolo        bool                `json:"yolo,omitempty"`
 	// LaunchAgent applies to this run and its descendants, below Continue choices.
 	LaunchAgent *AgentChoice `json:"launch_agent,omitempty"`
 	// AgentOverride applies to future agent attempts in this run. It never
@@ -63,8 +64,11 @@ type Step struct {
 	Children []ChildRun `json:"children,omitempty"`
 	// Loops counts how often on_fail has sent work back since a person last
 	// stepped in or the step last passed.
-	Loops    int       `json:"loops,omitempty"`
-	Attempts []Attempt `json:"attempts"`
+	Loops int `json:"loops,omitempty"`
+	// YoloDecisions bounds automated review and question loops, including resets.
+	YoloDecisions int       `json:"yolo_decisions,omitempty"`
+	DecidedBy     string    `json:"decided_by,omitempty"`
+	Attempts      []Attempt `json:"attempts"`
 	// Next is the follow-up to open the next attempt with, if any.
 	Next *FollowUp `json:"next,omitempty"`
 	// AgentOverride takes precedence over the run-wide choice for this step.
@@ -90,6 +94,7 @@ const (
 	ReasonAnswer   = "answer"   // a person answered the agent's question
 	ReasonCheck    = "check"    // a later step failed
 	ReasonResume   = "resume"   // picking up after an interruption or error
+	ReasonYolo     = "yolo"     // an independent agent decided for the user
 )
 
 type Attempt struct {
@@ -136,6 +141,9 @@ func (r *Run) sessionFor(def *workflow.Step, s *Step, harness string) string {
 	}
 	for i := len(s.Attempts) - 1; i >= 0; i-- {
 		a := &s.Attempts[i]
+		if a.Reason == ReasonYolo {
+			continue
+		}
 		owner := a.Harness
 		if owner == "" {
 			owner = legacy

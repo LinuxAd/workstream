@@ -104,7 +104,7 @@ func New(opt Options) (*Engine, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, r := range e.runs {
-		if r.Status == Running {
+		if r.Status == Running || (r.Yolo && r.Status == Waiting) {
 			e.advance(r) // a step may have finished just before the stop
 		}
 	}
@@ -153,7 +153,12 @@ func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, input
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start("", "", id, title, workflowID, w, inputs, ws, choice)
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false)
+}
+
+// StartWithMode starts a run with the optional unattended decision mode.
+func (e *Engine) StartWithMode(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, choice *AgentChoice, yolo bool) error {
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, yolo)
 }
 
 // StartChild begins a run triggered by a foreach step in a parent run.
@@ -162,10 +167,10 @@ func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, 
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice)
+	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice, false)
 }
 
-func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice) error {
+func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice, yolo bool) error {
 	if launch != nil {
 		choice := *launch
 		launch = &choice
@@ -184,6 +189,12 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if parentID != "" {
+		if parent := e.runs[parentID]; parent != nil {
+			yolo = parent.Yolo
+		}
+	}
+	r.Yolo = yolo
 	e.runs[id] = r
 	e.opt.Telemetry.Start(parentID != "", ws.Type, w)
 	e.advance(r)
@@ -217,6 +228,11 @@ func (e *Engine) advance(r *Run) {
 		for i := range r.Workflow.Steps {
 			def := &r.Workflow.Steps[i]
 			s := r.Steps[def.ID]
+			if r.Yolo && s.Status == Waiting && (def.Type == workflow.TypeHandoff || s.Question != "") {
+				changed = true
+				e.launchDecision(r, def, s)
+				continue
+			}
 			if s.Status != Pending || !e.ready(r, def) {
 				continue
 			}
@@ -226,7 +242,11 @@ func (e *Engine) advance(r *Run) {
 				s.Status = Skipped
 			case def.Type == workflow.TypeHandoff:
 				s.Status = Waiting
-				asked[def.ID] = true
+				if r.Yolo {
+					e.launchDecision(r, def, s)
+				} else {
+					asked[def.ID] = true
+				}
 			default:
 				e.launch(r, def, s)
 			}
@@ -736,7 +756,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 
 func lastOutput(s *Step) string {
 	for i := len(s.Attempts) - 1; i >= 0; i-- {
-		if s.Attempts[i].Output != "" {
+		if s.Attempts[i].Reason != ReasonYolo && s.Attempts[i].Output != "" {
 			return s.Attempts[i].Output
 		}
 	}
@@ -799,8 +819,12 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 		if q := question(res.Output); q != "" && def.Type == workflow.TypeAgent {
 			finish(s, Waiting, "")
 			s.Question = q
-			e.changed(r, was)
-			e.notify(r, def.Name+" has a question")
+			if r.Yolo {
+				e.advance(r)
+			} else {
+				e.changed(r, was)
+				e.notify(r, def.Name+" has a question")
+			}
 			return
 		}
 		finish(s, Succeeded, "")
@@ -843,7 +867,7 @@ func (e *Engine) reset(r *Run, id string) {
 	for _, d := range append([]string{id}, r.Workflow.Descendants(id)...) {
 		s := r.Steps[d]
 		e.stop(r, d, errors.New("Stopped because an earlier step was reopened"))
-		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Children, s.Next = Pending, "", "", "", nil, nil, nil
+		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Children, s.Next, s.DecidedBy = Pending, "", "", "", nil, nil, nil, ""
 	}
 }
 
@@ -893,7 +917,7 @@ func (e *Engine) Approve(runID, stepID, comment string, fields map[string]string
 			return err
 		}
 		now := time.Now()
-		s.Status, s.Output, s.Fields = Succeeded, strings.TrimSpace(comment), values
+		s.Status, s.Output, s.Fields, s.DecidedBy = Succeeded, strings.TrimSpace(comment), values, "person"
 		s.Attempts = append(s.Attempts, Attempt{Reason: "approved", Message: s.Output, Status: Succeeded, StartedAt: now, FinishedAt: &now})
 		return nil
 	})

@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
 	api("POST /api/runs/{run}/cancel", func(r *http.Request) (any, error) { return nil, s.Engine.Cancel(r.PathValue("run")) })
+	api("POST /api/runs/{run}/yolo", func(r *http.Request) (any, error) { return nil, s.Engine.EnableYolo(r.PathValue("run")) })
 	api("POST /api/runs/{run}/steps/{step}/{action}", s.stepAction)
 	api("GET /api/runs/{run}/steps/{step}/attempts/{n}/events", func(r *http.Request) (any, error) {
 		n, err := strconv.Atoi(r.PathValue("n"))
@@ -310,6 +311,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		Harness     string              `json:"harness"` // for steps that do not name one
 		Model       string              `json:"model"`   // for steps that do not name one
 		LaunchAgent *engine.AgentChoice `json:"launch_agent"`
+		Yolo        bool                `json:"yolo"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -383,7 +385,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.Start(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent); err != nil {
+	if err := s.Engine.StartWithMode(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent, in.Yolo); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil
