@@ -568,7 +568,8 @@ var sessionPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
 	in, err := body[struct {
 		Target  string `json:"target"`
-		Session string `json:"session"`
+		Step    string `json:"step"`
+		Attempt int    `json:"attempt"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -581,11 +582,26 @@ func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
 	case "terminal":
 		tab := "shell"
 		var argv []string
-		if in.Session != "" {
-			if !sessionPattern.MatchString(in.Session) {
+		if in.Step != "" {
+			h, session, err := s.Engine.Session(r.PathValue("run"), in.Step, in.Attempt)
+			if err != nil {
+				return nil, err
+			}
+			if !sessionPattern.MatchString(session) {
 				return nil, errors.New("bad session id")
 			}
-			tab, argv = "session", []string{"claude", "--resume", in.Session}
+			if argv = harness.TakeOver(h, session); argv == nil {
+				return nil, fmt.Errorf("%s sessions cannot be taken over", h)
+			}
+			raw, err := s.Engine.Get(r.PathValue("run"))
+			if err != nil {
+				return nil, err
+			}
+			var run engine.Run
+			if err := json.Unmarshal(raw, &run); err != nil {
+				return nil, err
+			}
+			tab = "Take over · " + run.Workflow.Step(in.Step).Name
 		}
 		if s.Config.Get().Terminal != config.TerminalHerdr {
 			return nil, s.openTerminal(w.Path, argv)

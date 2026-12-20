@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +132,21 @@ func TestCancelStopsChildren(t *testing.T) {
 	time.Sleep(2200 * time.Millisecond)
 	if _, err := os.Stat(filepath.Join(dir, "survived")); err == nil {
 		t.Error("child process outlived the cancelled step")
+	}
+}
+
+func TestTakeOver(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		want []string
+	}{
+		{"claude", []string{"claude", "--resume", "s1"}},
+		{"pi", []string{"pi", "--session", "s1"}},
+		{"codex", nil},
+		{"", nil},
+	} {
+		if got := TakeOver(c.name, "s1"); !slices.Equal(got, c.want) {
+			t.Errorf("TakeOver(%q) = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "./harness";
+import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity, takeOverCommand } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -116,4 +116,11 @@ it("shows structured activity only where the harness recorded it", () => {
   // Attempts from before the harness was recorded.
   expect(structuredActivity(undefined, true, text)).toBe(true);
   expect(structuredActivity(undefined, false, text)).toBe(false);
+});
+
+it("builds the commands that take over a session", () => {
+  expect(takeOverCommand("claude", "s1")).toBe("claude --resume s1");
+  expect(takeOverCommand("pi", "s1")).toBe("pi --session s1");
+  expect(takeOverCommand(undefined, "s1")).toBe("claude --resume s1"); // from before the harness was recorded
+  expect(takeOverCommand("codex", "s1")).toBeUndefined();
 });

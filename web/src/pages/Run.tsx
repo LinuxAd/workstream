@@ -10,7 +10,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -419,13 +419,14 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   const changedHarness = !!current?.harness && selectedHarness !== current.harness;
   const unavailable = settings.data?.found[selectedHarness] === false;
   const session = current?.session_id;
-  const takeOver = session && current?.harness === "claude" && (
+  const command = session ? takeOverCommand(current?.harness, session) : undefined;
+  const takeOver = command && (
     <>
       <Button
         kind="quiet"
         icon={SquareTerminal}
-        tip="Open this Claude conversation in your terminal, and carry on with the agent yourself"
-        onClick={() => attempt(() => post(`/runs/${run.id}/open`, { target: "terminal", session }))}
+        tip="Open this conversation in your terminal, and carry on with the agent yourself"
+        onClick={() => attempt(() => post(`/runs/${run.id}/open`, { target: "terminal", step: def.id, attempt: state.attempts.length - 1 }))}
       >
         Take over in terminal
       </Button>
@@ -433,8 +434,8 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
         kind="quiet"
         icon={Copy}
         aria-label="Copy session command"
-        tip="Copy the command that opens this Claude conversation, to paste in any terminal"
-        onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && claude --resume ${session}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
+        tip="Copy the command that opens this conversation, to paste in any terminal"
+        onClick={() => navigator.clipboard.writeText(`cd '${run.workspace.path.replaceAll("'", "'\\''")}' && ${command}`).then(() => toast("Copied. Paste it in a terminal to take over."))}
       />
     </>
   );

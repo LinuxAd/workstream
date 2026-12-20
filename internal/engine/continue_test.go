@@ -286,3 +286,30 @@ func TestLegacySessionOwnershipIsConservative(t *testing.T) {
 		t.Errorf("ambiguous legacy session was resumed: %q", got)
 	}
 }
+
+func TestSessionForTakeOver(t *testing.T) {
+	pi := &scripted{resumes: true, fn: echo}
+	f := newContinueFixture(t, `steps: [{id: a, type: agent, harness: pi, prompt: go}]`, map[string]*scripted{"pi": pi})
+	f.wait(Succeeded)
+
+	if h, id, err := f.e.Session("r", "a", 0); err != nil || h != "pi" || id != "session-1" {
+		t.Errorf("Session = %q, %q, %v", h, id, err)
+	}
+	// Attempts from before the harness was recorded were Claude's.
+	f.e.runs["r"].Steps["a"].Attempts[0].Harness = ""
+	if h, _, err := f.e.Session("r", "a", 0); err != nil || h != "claude" {
+		t.Errorf("legacy Session = %q, %v", h, err)
+	}
+	f.e.runs["r"].Steps["a"].Attempts[0].SessionID = ""
+	if _, _, err := f.e.Session("r", "a", 0); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("no session: err = %v", err)
+	}
+	for _, c := range []struct {
+		run, step string
+		attempt   int
+	}{{"nope", "a", 0}, {"r", "nope", 0}, {"r", "a", 1}, {"r", "a", -1}} {
+		if _, _, err := f.e.Session(c.run, c.step, c.attempt); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Session%v: err = %v", c, err)
+		}
+	}
+}

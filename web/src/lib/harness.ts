@@ -55,6 +55,14 @@ export function structuredActivity(harness: string | undefined, session: boolean
   return harness === undefined && (session || !events.some((e) => e.kind === "text"));
 }
 
+/** Continues a recorded session in a terminal. Mirrors harness.TakeOver in Go. Attempts from before the harness was recorded were Claude's. */
+export function takeOverCommand(harness: string | undefined, session: string): string | undefined {
+  switch (harness ?? "claude") {
+    case "claude": return `claude --resume ${session}`;
+    case "pi": return `pi --session ${session}`;
+  }
+}
+
 export function modelHelp(config: HarnessConfig, name: string, workflowModel?: string): string {
   if (!commandUsesModel(config, name)) return "This command has no {{model}} placeholder, so the model is ignored.";
   const how =

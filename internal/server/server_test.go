@@ -853,3 +853,58 @@ func wantAgentAttempt(t *testing.T, r engine.Run, step, harnessName, model strin
 		t.Fatalf("%s/%s: attempt %+v, want %s/%q and matching command output", r.ID, step, a, harnessName, model)
 	}
 }
+
+func TestTakeOverThroughAPI(t *testing.T) {
+	h, _ := newServer(t)
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	put := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A Pi that records a session, and terminals that record what they were asked to open.
+	put("pi", `cat >/dev/null
+echo '{"type":"session","id":"s1"}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}'`)
+	put(opener(), `for f; do :; done; [ ! -f "$f" ] || cat "$f" > '`+log+`'`)
+	put("herdr-app", `[ "$1" = ls ] && echo '{"spaces":[]}' || echo "$2 $3" > '`+log+`'`)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
+	os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte(`
+name: A
+steps:
+  - {id: work, name: Write it, type: agent, harness: pi, prompt: go}
+  - {id: plain, type: agent, harness: other, prompt: go}
+`), 0o644)
+	testAPI(t, h, "POST", "/api/sources", map[string]any{"name": "agents", "path": src}, 200)
+	cfg := telemetrySettings(t, h)
+	cfg.Harnesses = map[string]config.Harness{"other": {Command: []string{"echo", "hi"}}}
+	testAPI(t, h, "PUT", "/api/settings", cfg, 200)
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/runs", map[string]string{"source": "agents", "name": "a"}, 200))
+	waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status == engine.Succeeded })
+	path := "/api/runs/" + started.ID + "/open"
+	take := func(step string, attempt int) map[string]any {
+		return map[string]any{"target": "terminal", "step": step, "attempt": attempt}
+	}
+
+	testAPI(t, h, "POST", path, take("plain", 0), 400) // a command records no session
+	testAPI(t, h, "POST", path, take("nope", 0), 404)
+	testAPI(t, h, "POST", path, take("work", 5), 404)
+
+	testAPI(t, h, "POST", path, take("work", 0), 200)
+	got, _ := os.ReadFile(log)
+	if !strings.Contains(string(got), "exec pi --session s1\n") {
+		t.Errorf("system terminal ran %q", got)
+	}
+
+	cfg.Terminal = config.TerminalHerdr
+	testAPI(t, h, "PUT", "/api/settings", cfg, 200)
+	testAPI(t, h, "POST", path, take("work", 0), 200)
+	got, _ = os.ReadFile(log)
+	if !strings.HasPrefix(string(got), "space.new ") || !strings.Contains(string(got), `"argv":["pi","--session","s1"]`) || !strings.Contains(string(got), `"tab":"Take over · Write it"`) {
+		t.Errorf("Herdr was asked %q", got)
+	}
+}

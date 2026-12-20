@@ -148,7 +148,7 @@ A run is `running` if any step is running, else `waiting` if any step waits for 
 - **Request changes.** The `revise` step resumes with the feedback; everything after it resets, and the run returns to the handoff.
 - **Rerun.** Any finished step can be rerun, fresh or with extra instructions in the same session. Later steps reset.
 - **Continue after a failure.** A stopped agent can continue with another harness or model. The choice is validated before anything resets and persists for later attempts of that step. An explicit run-wide option applies it to future agent attempts, including steps with their own workflow settings; running attempts and the source workflow do not change. A blank model after a harness switch means the target harness's default, not the previous harness's model.
-- **Session ownership.** Every attempt records its effective harness and model. Resume and fork use only a session owned by the selected harness that still represents the latest work; switching back never revives a session from before intervening attempts. Old runs use this only when their workflow makes ownership unambiguous. Terminal takeover is offered only for Claude-owned sessions.
+- **Session ownership.** Every attempt records its effective harness and model. Resume and fork use only a session owned by the selected harness that still represents the latest work; switching back never revives a session from before intervening attempts. Old runs use this only when their workflow makes ownership unambiguous. Terminal takeover is offered for Claude and Pi sessions (attempts from before the harness was recorded count as Claude), and runs `claude --resume <id>` or `pi --session <id>` in the run's folder. The browser names the step and attempt, not the session, so the server always pairs a session with its own harness. Anything else, including a command named `pi`, records no session and has no takeover.
 - **Cross-harness handover.** The new agent gets the original rendered task, the follow-up and the last final output. If there is none, a bounded tail of recorded textual activity is used instead. Output and activity are labelled as history, not instructions, and the agent is told to inspect the existing workspace. Conversation memory is not transferred, and permission enforcement can differ, especially for read-only steps. Attempts and event logs are preserved.
 - **Restart.** When the server stops, running steps are marked interrupted and can be resumed. Persisted continuation choices survive the restart. Waiting handoffs are unaffected.
 - **Cancel.** The whole process group is stopped, so child processes do not linger.
@@ -223,11 +223,11 @@ A command named `pi` in `harnesses` replaces the built-in harness, so a setup so
 
 ### Terminals
 
-`terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code session.
+`terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code or Pi session.
 
 With Herdr selected, starting a run creates a separate space named for the run, even when runs share a working folder. Each step gets a read-only output pane; longer workflows are split across tabs, two panes per tab. Panes follow the recorded harness and shell events and step status, including later attempts. Workflows containing a `foreach` step are orchestrators and do not get output spaces; their child runs follow the same rule independently.
 
-Workstream drives the desktop app through `herdr-app do` and opens it in the background if needed. Steps still run as Workstream's own child processes, not inside Herdr. Closing a pane or space does not stop a step; failure to open Herdr does not fail the run. The terminal button selects the run's space if it is present, otherwise it uses a space for the working folder. A Claude Code takeover opens as a separate tab.
+Workstream drives the desktop app through `herdr-app do` and opens it in the background if needed. Steps still run as Workstream's own child processes, not inside Herdr. Closing a pane or space does not stop a step; failure to open Herdr does not fail the run. The terminal button selects the run's space if it is present, otherwise it uses a space for the working folder. A takeover opens as a separate tab named `Take over · <step name>`.
 
 ### Security
 

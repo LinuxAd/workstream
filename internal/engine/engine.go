@@ -1102,6 +1102,25 @@ func (e *Engine) Workspace(id string) (workspace.Workspace, error) {
 	return r.Workspace, nil
 }
 
+// Session returns the harness and session id of an attempt that recorded one.
+// Attempts from before the harness was recorded were Claude's.
+func (e *Engine) Session(run, step string, attempt int) (harness, session string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.runs[run]
+	if !ok || r.Steps[step] == nil || attempt < 0 || attempt >= len(r.Steps[step].Attempts) {
+		return "", "", ErrNotFound
+	}
+	a := r.Steps[step].Attempts[attempt]
+	if a.SessionID == "" {
+		return "", "", errors.New("This attempt has no session to take over")
+	}
+	if a.Harness == "" {
+		return "claude", a.SessionID, nil
+	}
+	return a.Harness, a.SessionID, nil
+}
+
 // eventLog appends an attempt's events to disk and sends them to listeners.
 type eventLog struct {
 	e       *Engine

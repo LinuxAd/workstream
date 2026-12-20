@@ -103,7 +103,7 @@ A harness of your own called `pi` in `config.yaml` replaces the built-in one and
 
 ## Terminal
 
-The terminal button on a run opens its folder, so you can look around or run commands yourself. On a Claude Code step, **Take over in terminal** opens the agent's conversation there instead. Both use the app your Mac opens `.command` files with, or [Herdr](https://herdr.dev) if you choose it in Settings.
+The terminal button on a run opens its folder, so you can look around or run commands yourself. On a Claude Code or [Pi](#pi) step, **Take over in terminal** opens the agent's conversation there instead. Pi runs there with your own Pi settings, so it may use a different model or provider from the step; press **Continue** afterwards and the agent knows what you said. Both use the app your Mac opens `.command` files with, or [Herdr](https://herdr.dev) if you choose it in Settings.
 
 With Herdr selected, new runs open their own spaces automatically, with one read-only pane per step. Watch live harness and shell output there, including later attempts in the same pane. Workflows with a `foreach` step skip their own space; the runs they launch still get spaces unless they also orchestrate other runs. Closing a pane doesn't stop the run. **Take over in terminal** still opens a separate tab.
 

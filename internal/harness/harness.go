@@ -69,6 +69,19 @@ type Harness interface {
 	Resumes() bool
 }
 
+// TakeOver is the command that continues a recorded session in a terminal,
+// or nil for a harness that cannot. web/src/lib/harness.ts builds the same
+// commands for the copy button.
+func TakeOver(name, session string) []string {
+	switch name {
+	case "claude":
+		return []string{"claude", "--resume", session}
+	case "pi":
+		return []string{"pi", "--session", session}
+	}
+	return nil
+}
+
 // lineWriter calls fn for each complete line written to it.
 type lineWriter struct {
 	buf bytes.Buffer
