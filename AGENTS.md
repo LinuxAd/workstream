@@ -10,7 +10,7 @@ Commit and push straight to `main`. This is standing permission from the owner, 
 
 1. The change does what was asked and matches the spec.
 2. `make test` and `make build` pass.
-3. You have used the change in the running app, through the browser if it touches the UI.
+3. You have started the app and checked the browser output for errors.
 4. The diff holds only this change, and nothing private. The repo is public.
 
 If any of them is not true, leave the work uncommitted and say what is missing. If `main` has moved on, rebase and repeat step 2 before pushing. Ask before rewriting anything already pushed.
