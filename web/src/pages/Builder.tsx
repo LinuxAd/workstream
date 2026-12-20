@@ -469,7 +469,7 @@ function WorkflowForm({ yaml, w, settings, onChange }: FormProps) {
       <Labelled label="Description" tip="Shown on the Workflows page">
         <AutoTextarea rows={2} value={w.description} onChange={(e) => onChange(doc.setExact(yaml, ["description"], e.target.value))} />
       </Labelled>
-      <Labelled label="Category" tip="A coloured label on the workflow and its runs">
+      <Labelled label="Category" tip="Groups the workflow and its runs under a coloured heading">
         <select value={w.category ?? ""} onChange={(e) => set(["category"], e.target.value)}>
           <option value="">Uncategorised</option>
           {categories.map((category) => (

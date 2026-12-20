@@ -110,7 +110,7 @@ steps:
 
 ### Rules
 
-- **Category.** Optional `category` metadata is one of `wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`. The app gives each category a stable coloured, text-labelled badge on workflow cards and run rows, and includes it in workflow search. Omitting it leaves the workflow and its runs uncategorised. A run inherits the category from its workflow snapshot, so later edits to the source workflow do not recategorise its history.
+- **Category.** Optional `category` metadata is one of `wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`. The app groups workflows within each source, and runs within each status section, under a stable coloured, text-labelled heading for each category, and includes the category in workflow search. Groups follow the order above, with uncategorised items last. Omitting it leaves the workflow and its runs uncategorised, as does an invalid value in a workflow that needs fixing. A section with no categorised items has no category headings. A run inherits the category from its workflow snapshot, so later edits to the source workflow do not recategorise its history.
 - **Order.** `needs` lists the steps that must finish first. If omitted, a step follows the one above it. `needs: []` starts immediately. Steps whose needs are met run in parallel.
 - **Passing work on.** An agent step automatically receives the final message of each step it directly follows, looking through handoffs and skipped steps. `{{steps.<id>.output}}` reaches further back.
 - **Templates.** `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}`, `{{workspace}}`. An unknown reference is a validation error.
@@ -239,9 +239,9 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 
 | Screen | Job |
 |---|---|
-| **Runs** | Home. "Needs you" first, then active runs, then history. Workflow category badges sit beside run status |
+| **Runs** | Home. "Needs you" first, then active runs, then history, each grouped by workflow category. History shows the most recent runs first within each category |
 | **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output and prompt; run-wide changes and files |
-| **Workflows** | Library by source, with category badges and search, sync, uncommitted changes, and commit and push |
+| **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with Claude** | Describe a task, get a validated workflow to edit |

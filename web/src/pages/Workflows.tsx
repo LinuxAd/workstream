@@ -1,7 +1,7 @@
 import { CloudUpload, FolderGit2, GitBranch, Pencil, Play, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AutoTextarea, Button, CategoryBadge, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
+import { AutoTextarea, Button, CategoryGroups, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
 import { type Entry, get, post, type SourceStatus } from "../lib/api";
 import { plural, tilde } from "../lib/format";
 import { useDraft, useLoad, useStore, useTitle } from "../lib/store";
@@ -107,10 +107,7 @@ function Card({ entry }: { entry: Entry }) {
   const navigate = useNavigate();
   return (
     <article className="card">
-      <div className="card-heading">
-        <h3>{w?.name || entry.id.split("/")[1]}</h3>
-        {!broken && <CategoryBadge category={w?.category} />}
-      </div>
+      <h3>{w?.name || entry.id.split("/")[1]}</h3>
       <p>{w?.description}</p>
       {broken ? (
         <p className="card-bad">
@@ -214,11 +211,15 @@ export function WorkflowsPage() {
               )}
             </header>
             {s.error && <Failure>{s.error}</Failure>}
-            <div className="cards">
-              {entries.map((e) => (
-                <Card key={e.id} entry={e} />
-              ))}
-            </div>
+            <CategoryGroups items={entries} categoryOf={(e) => e.workflow?.category}>
+              {(items) => (
+                <div className="cards">
+                  {items.map((e) => (
+                    <Card key={e.id} entry={e} />
+                  ))}
+                </div>
+              )}
+            </CategoryGroups>
             {!s.error && entries.length === 0 && <p className="muted">{q ? "Nothing matches your search." : "No workflows here yet. Create one, or draft it with Claude."}</p>}
           </section>
         );

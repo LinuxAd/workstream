@@ -1,6 +1,7 @@
 import { Ban, Check, CircleDashed, Hand, LoaderCircle, type LucideIcon, MinusCircle, Repeat, Sparkles, SquareTerminal, X } from "lucide-react";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Category, categoryLabels, type Field, type Status, type StepType } from "../lib/api";
+import { byCategory } from "../lib/category";
 import { tip as tipProps } from "./Tips";
 
 export const stepIcon: Record<StepType, LucideIcon> = { agent: Sparkles, shell: SquareTerminal, handoff: Hand, foreach: Repeat };
@@ -32,13 +33,26 @@ export function StatusBadge({ status, children }: { status: Status; children?: R
   );
 }
 
-export function CategoryBadge({ category }: { category?: Category }) {
-  if (!category) return null;
+function CategoryBadge({ category }: { category?: Category }) {
   return (
     <span className="badge category-badge" data-category={category}>
-      {categoryLabels[category]}
+      {category ? categoryLabels[category] : "Uncategorised"}
     </span>
   );
+}
+
+/** Lists items under a heading for each category, or with no heading when none of them has one. */
+export function CategoryGroups<T>({ items, categoryOf, children }: { items: T[]; categoryOf: (item: T) => string | undefined; children: (items: T[]) => ReactNode }) {
+  const groups = byCategory(items, categoryOf);
+  if (!groups.some((g) => g.category)) return children(items);
+  return groups.map((g) => (
+    <div key={g.category ?? ""} className="category-group">
+      <h3>
+        <CategoryBadge category={g.category} />
+      </h3>
+      {children(g.items)}
+    </div>
+  ));
 }
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

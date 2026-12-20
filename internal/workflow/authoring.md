@@ -43,7 +43,7 @@ steps:
 
 ## Category
 
-An optional top-level `category` groups the workflow visually in the library and labels its runs. Choose exactly one of:
+An optional top-level `category` groups the workflow in the library and its runs on the Runs page. Choose exactly one of:
 
 - `wellness`
 - `gaming`
@@ -53,7 +53,7 @@ An optional top-level `category` groups the workflow visually in the library and
 - `brainstorming`
 - `problem solving`
 
-Each has a fixed colour and a visible text label. The category is also searchable on the Workflows page. Leave it out for no badge. Runs inherit it from the workflow snapshot saved when they start, so changing the source workflow later does not change existing runs.
+Each has a fixed colour and a heading, shown in the order above. The category is also searchable on the Workflows page. Workflows without one come last, under Uncategorised, or have no heading if nothing beside them has a category. Runs inherit it from the workflow snapshot saved when they start, so changing the source workflow later does not change existing runs.
 
 ## Workspace
 

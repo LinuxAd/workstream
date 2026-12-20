@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button, CategoryBadge, Empty, StatusBadge } from "../components/ui";
+import { Button, CategoryGroups, Empty, StatusBadge } from "../components/ui";
 import type { RunSummary } from "../lib/api";
 import { ago, duration, money, tilde } from "../lib/format";
 import { useClock, useStore, useTitle } from "../lib/store";
@@ -38,7 +38,6 @@ function RunRow({ run, now }: { run: RunSummary; now: number }) {
       </div>
       <Progress run={run} />
       <div className="run-side">
-        <CategoryBadge category={run.category} />
         <StatusBadge status={run.status} />
         <span className="muted">
           {run.status === "running" ? duration(run.created_at, undefined, now) : ago(run.updated_at, now)}
@@ -80,9 +79,9 @@ export function RunsPage() {
           list.length > 0 && (
             <section key={title} className="group">
               <h2>{title}</h2>
-              {list.slice(0, title === "Finished" ? limit : undefined).map((r) => (
-                <RunRow key={r.id} run={r} now={now} />
-              ))}
+              <CategoryGroups items={list.slice(0, title === "Finished" ? limit : undefined)} categoryOf={(r) => r.category}>
+                {(items) => items.map((r) => <RunRow key={r.id} run={r} now={now} />)}
+              </CategoryGroups>
               {title === "Finished" && list.length > limit && (
                 <Button kind="quiet" onClick={() => setLimit(limit + 50)}>
                   Show more
