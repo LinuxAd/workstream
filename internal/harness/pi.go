@@ -17,6 +17,8 @@ type Pi struct {
 	// provider/model form.
 	Models map[string]string
 
+	extension string // a Pi extension to load for this run, set by Run
+
 	// sleep is replaceable in tests; production waits between OpenRouter retries.
 	sleep func(context.Context, time.Duration) error
 }
@@ -33,6 +35,9 @@ func (p Pi) args(req Request) []string {
 	}
 	if m := p.model(req.Model); m != "" {
 		a = append(a, "--model", m)
+	}
+	if p.extension != "" {
+		a = append(a, "-e", p.extension)
 	}
 	if req.Effort != "" {
 		a = append(a, "--thinking", req.Effort)
@@ -69,7 +74,18 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	if strings.TrimSpace(req.Model) != "" && p.model(req.Model) == "" {
 		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("Pi has no model mapped to %q, so it uses its own default", strings.TrimSpace(req.Model))})
 	}
-	model := p.model(req.Model)
+	model, tier, err := splitTier(p.model(req.Model))
+	if err != nil {
+		return Result{}, err
+	}
+	if tier != "" {
+		path, remove, err := costTierExtension(tier)
+		if err != nil {
+			return Result{}, err
+		}
+		defer remove()
+		req.Model, p.extension = model, path
+	}
 	var total Result
 	var models []string
 	for retries := 0; ; retries++ {

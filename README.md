@@ -89,13 +89,25 @@ When an agent stops, **Continue** lets you choose another harness or model. If C
 
 [Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls, cost and the models that answered, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
 
-Workflows usually ask for `haiku`, `sonnet` or `opus`. For zero-cost work, prefer Pi with `model: openrouter/free`, which lets OpenRouter choose an available free model. Say in Settings which Pi model to use for each shorthand, or in `config.yaml`:
+Workflows usually ask for `haiku`, `sonnet` or `opus`. Say in Settings which Pi model to use for each, or in `config.yaml`:
 
 ```yaml
 pi_models:
-  haiku: openrouter/free
-  opus: openrouter/vendor/large
+  haiku: openrouter/auto-code@low
+  sonnet: openrouter/auto-code@medium
+  opus: openrouter/auto-code@high
 ```
+
+These use [OpenRouter's routers](https://openrouter.ai/docs/guides/routing/routers), which pick a model for you:
+
+| Model | What it does |
+|---|---|
+| `openrouter/auto-code` | Picks a model each turn, tuned for coding |
+| `openrouter/auto` | Picks a model each turn, for general work |
+| `openrouter/pareto-code` | Uses the cheapest of the top-scoring coding models |
+| `openrouter/free` | Uses a random free model. It can change during a step and quality varies, so keep it for small tasks with checks |
+
+Add `@low`, `@medium` or `@high` to either of the first two to favour cheaper or stronger models. Without one, your OpenRouter account's setting applies. The suffix is Workstream's own, so it works here but not in Pi itself.
 
 - One of those names without a Pi model uses Pi's own default, and the step says so. Any other model, from Start, the workflow, Settings or Continue, is passed to Pi as given, and Pi fails the step if it does not know it.
 - When an OpenRouter model returns 429, Workstream waits between one and five minutes and retries it five times before failing. It resumes the session after a partial response where possible; the waits count towards the step's `timeout_minutes`.
