@@ -3,6 +3,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -36,7 +38,7 @@ Usage:
   workstream validate <file>...                  check workflow files
 
 --lan also accepts browsers on your local network, such as your phone's, with
-a password. Use it only on a network you trust.
+a password. Traffic is unencrypted; use it only on a network you trust.
 
 With the app running, from a terminal:
   workstream runs [--needs-you] [--json]
@@ -66,17 +68,22 @@ func main() {
 		}
 		return
 	}
-	port := flag.Int("port", 4400, "port to listen on")
-	noOpen := flag.Bool("no-open", false, "do not open a browser")
+	port, noOpen, lan := startFlags(flag.CommandLine)
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	flag.Parse()
 	if flag.NArg() > 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := serve(*port, !*noOpen); err != nil {
+	if err := serve(*port, !*noOpen, *lan); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func startFlags(f *flag.FlagSet) (port *int, noOpen, lan *bool) {
+	return f.Int("port", 4400, "port to listen on"),
+		f.Bool("no-open", false, "do not open a browser"),
+		f.Bool("lan", false, "allow password-protected access from the network")
 }
 
 // baseURL is where the terminal commands expect the app to be.
@@ -130,7 +137,7 @@ func validate(files []string) int {
 	return code
 }
 
-func serve(port int, open bool) error {
+func serve(port int, open, lan bool) error {
 	home := os.Getenv("WORKSTREAM_HOME")
 	if home == "" {
 		home = "~/.workstream"
@@ -143,19 +150,41 @@ func serve(port int, open bool) error {
 	if err != nil {
 		return err
 	}
+	address := "127.0.0.1"
+	var lanHosts []string
+	var lanPassword string
+	if lan {
+		addrs, err := net.InterfaceAddrs()
+		if err != nil {
+			return err
+		}
+		for _, addr := range addrs {
+			ip, _, err := net.ParseCIDR(addr.String())
+			if err == nil && ip.To4() != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
+				lanHosts = append(lanHosts, ip.String())
+			}
+		}
+		password := make([]byte, 24)
+		if _, err := rand.Read(password); err != nil {
+			return err
+		}
+		lanPassword = base64.RawURLEncoding.EncodeToString(password)
+		address = "0.0.0.0"
+	}
 	// Listen before loading runs, so that a second copy stops here and does
 	// not mark the first copy's runs as interrupted.
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	l, err := net.Listen("tcp", fmt.Sprintf("%s:%d", address, port))
 	url := fmt.Sprintf("http://localhost:%d", port)
 	if errors.Is(err, syscall.EADDRINUSE) {
 		return fmt.Errorf("port %d is in use. Workstream may already be running at %s, or choose another with --port", port, url)
 	} else if err != nil {
 		return err
 	}
+	defer l.Close()
 
 	metrics := telemetry.Open(cfg.Home, cfg.Get().Telemetry)
 	defer metrics.Close()
-	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port, Telemetry: metrics}
+	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port, Telemetry: metrics, LANHosts: lanHosts, LANPassword: lanPassword}
 	s.Engine, err = engine.New(engine.Options{
 		Dir:          filepath.Join(cfg.Home, "runs"),
 		Harness:      s.Harness,
@@ -186,6 +215,16 @@ func serve(port int, open bool) error {
 		srv.Shutdown(timeout)
 	}()
 	log.Printf("Workstream is running at %s", url)
+	if lan {
+		for _, host := range lanHosts {
+			log.Printf("Network access: http://%s:%d", host, port)
+		}
+		if len(lanHosts) == 0 {
+			log.Print("No network IPv4 addresses found; restart Workstream after connecting")
+		}
+		log.Printf("Network login: user workstream, password %s", lanPassword)
+		log.Print("Network access is unencrypted; use only on a network you trust")
+	}
 	if open {
 		openBrowser(url)
 	}

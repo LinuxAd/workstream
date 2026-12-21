@@ -280,7 +280,7 @@ Workstream drives the desktop app through `herdr-app do` and opens it in the bac
 
 ### Security
 
-The server can run commands, so a malicious web page must not be able to reach it. It listens on 127.0.0.1 only, rejects unknown `Host` headers (DNS rebinding) and rejects cross-origin requests. File access is confined to the run's workspace, with symlinks resolved. Workflows can run shell commands, so only add sources you trust. There is no authentication: any local process, including a step with a shell, can drive the API.
+The server can run commands, so a malicious web page must not be able to reach it. By default it listens on 127.0.0.1 only. `--lan` listens on all IPv4 interfaces, prints the machine's IPv4 addresses and a freshly generated password, and requires HTTP Basic authentication (username `workstream`) for non-loopback clients. Network access, including the password, is unencrypted: use it only on a trusted network and do not expose the port to the internet. Network addresses are collected at startup; restart after they change. The server rejects unknown `Host` headers (DNS rebinding) and rejects cross-origin requests, including in LAN mode. File access is confined to the run's workspace, with symlinks resolved. Workflows can run shell commands, so only add sources you trust. Loopback access has no authentication: any local process, including a step with a shell, can drive the API.
 
 ## 7. User experience
 

@@ -3,10 +3,12 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,14 +32,16 @@ import (
 )
 
 type Server struct {
-	Config     *config.Store
-	Library    *library.Library
-	Engine     *engine.Engine
-	Hub        *Hub
-	Dist       fs.FS
-	Port       int
-	Telemetry  *telemetry.Store
-	settingsMu sync.Mutex
+	Config      *config.Store
+	Library     *library.Library
+	Engine      *engine.Engine
+	Hub         *Hub
+	Dist        fs.FS
+	Port        int
+	LANHosts    []string
+	LANPassword string
+	Telemetry   *telemetry.Store
+	settingsMu  sync.Mutex
 }
 
 // Hub passes engine updates to connected browsers.
@@ -219,6 +223,9 @@ func (s *Server) guard(next http.Handler) http.Handler {
 	for _, h := range []string{"localhost", "127.0.0.1", "[::1]"} {
 		hosts[fmt.Sprintf("%s:%d", h, s.Port)] = true
 	}
+	for _, h := range s.LANHosts {
+		hosts[net.JoinHostPort(h, strconv.Itoa(s.Port))] = true
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hosts[r.Host] {
 			http.Error(w, "unknown host", http.StatusForbidden)
@@ -228,6 +235,17 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			if u, err := url.Parse(o); err != nil || u.Scheme != "http" || !hosts[u.Host] {
 				http.Error(w, "cross-origin requests are not allowed", http.StatusForbidden)
 				return
+			}
+		}
+		if s.LANPassword != "" {
+			remote, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil || !net.ParseIP(remote).IsLoopback() {
+				user, password, ok := r.BasicAuth()
+				if !ok || user != "workstream" || subtle.ConstantTimeCompare([]byte(password), []byte(s.LANPassword)) != 1 {
+					w.Header().Set("WWW-Authenticate", `Basic realm="Workstream"`)
+					http.Error(w, "authentication required", http.StatusUnauthorized)
+					return
+				}
 			}
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")

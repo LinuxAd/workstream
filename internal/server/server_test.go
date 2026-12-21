@@ -104,6 +104,43 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+func TestLANGuard(t *testing.T) {
+	s := &Server{Port: 4400, LANHosts: []string{"192.168.1.10"}, LANPassword: "secret"}
+	h := s.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	for _, tt := range []struct {
+		name, remote, host, origin, user, password string
+		want                                       int
+	}{
+		{"local", "127.0.0.1:1234", "localhost:4400", "", "", "", 200},
+		{"remote needs password", "192.168.1.20:1234", "192.168.1.10:4400", "", "", "", 401},
+		{"remote cannot use localhost to bypass auth", "192.168.1.20:1234", "localhost:4400", "", "", "", 401},
+		{"invalid remote needs password", "invalid", "localhost:4400", "", "", "", 401},
+		{"wrong password", "192.168.1.20:1234", "192.168.1.10:4400", "", "workstream", "wrong", 401},
+		{"wrong user", "192.168.1.20:1234", "192.168.1.10:4400", "", "other", "secret", 401},
+		{"authenticated", "192.168.1.20:1234", "192.168.1.10:4400", "http://192.168.1.10:4400", "workstream", "secret", 200},
+		{"foreign host", "192.168.1.20:1234", "evil.example:4400", "", "workstream", "secret", 403},
+		{"foreign origin", "192.168.1.20:1234", "192.168.1.10:4400", "http://evil.example", "workstream", "secret", 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := do(h, "GET", "/", "", func(r *http.Request) {
+				r.RemoteAddr, r.Host = tt.remote, tt.host
+				if tt.origin != "" {
+					r.Header.Set("Origin", tt.origin)
+				}
+				if tt.user != "" {
+					r.SetBasicAuth(tt.user, tt.password)
+				}
+			})
+			if w.Code != tt.want {
+				t.Errorf("got %d, want %d", w.Code, tt.want)
+			}
+			if tt.want == 401 && w.Header().Get("WWW-Authenticate") == "" {
+				t.Error("missing authentication challenge")
+			}
+		})
+	}
+}
+
 func TestRunThroughTheAPI(t *testing.T) {
 	h, _ := newServer(t)
 	if w := do(h, "POST", "/api/runs", `{"source":"src","name":"t"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "What is required") {
