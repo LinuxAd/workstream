@@ -98,17 +98,29 @@ func Worktree(repo, path, branch string) (Workspace, error) {
 	return Workspace{Type: "repo", Path: path, Repo: root, Branch: branch, Base: base}, err
 }
 
-// RemoveWorktree deletes a worktree, refusing if it holds uncommitted work.
-// The branch is kept.
+// RemoveWorktree deletes a worktree and any uncommitted work in it. Its branch
+// goes too, unless it holds commits that no other branch, tag or remote has.
 func (w Workspace) RemoveWorktree() error {
 	if w.Repo == "" {
 		return nil
 	}
-	if _, err := os.Stat(w.Path); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if _, err := Git(w.Repo, "worktree", "remove", "--force", w.Path); err != nil {
+		// A worktree git still recognises was refused for a reason, such as a lock.
+		if _, unknown := Git("", "--git-dir="+filepath.Join(w.Path, ".git"), "rev-parse"); unknown == nil {
+			return err
+		}
+		// Otherwise at most plain files are left: the repo has gone, or an
+		// earlier removal was cut short after git forgot the worktree.
+		if err := os.RemoveAll(w.Path); err != nil {
+			return err
+		}
 	}
-	_, err := Git(w.Repo, "worktree", "remove", w.Path)
-	return err
+	// With the worktree gone, failing to tidy the branch only means keeping it.
+	unique, err := Git(w.Repo, "rev-list", "--count", "refs/heads/"+w.Branch, "--not", "--exclude="+w.Branch, "--branches", "--tags", "--remotes")
+	if err == nil && unique == "0" {
+		Git(w.Repo, "branch", "-D", w.Branch)
+	}
+	return nil
 }
 
 func repoRoot(path string) (string, error) {

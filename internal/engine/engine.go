@@ -1090,7 +1090,8 @@ func (e *Engine) Cancel(runID string) error {
 	return nil
 }
 
-// Delete removes a finished run's record and its worktree. Projects are kept.
+// Delete removes a finished run's record and its worktree, including uncommitted
+// work. Projects are kept.
 func (e *Engine) Delete(runID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1102,7 +1103,7 @@ func (e *Engine) Delete(runID string) error {
 		return errors.New("Cancel the run before deleting it")
 	}
 	if err := r.Workspace.RemoveWorktree(); err != nil {
-		return fmt.Errorf("The worktree at %s still holds work. Commit or discard it first (%w)", r.Workspace.Path, err)
+		return fmt.Errorf("Could not delete the worktree at %s: %w", r.Workspace.Path, err)
 	}
 	if err := os.RemoveAll(e.runDir(runID)); err != nil {
 		return err

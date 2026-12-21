@@ -58,23 +58,86 @@ func TestChangesIgnoreEarlierWorkAndLeaveIndexAlone(t *testing.T) {
 	}
 }
 
-func TestWorktree(t *testing.T) {
+func TestRemoveWorktree(t *testing.T) {
+	const branch = "workstream/x"
+	commit := func(t *testing.T, dir string) {
+		if _, err := Git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qam", "y"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		before               func(t *testing.T, repo, path string)
+		keepTree, keepBranch bool
+	}{
+		"uncommitted work": {before: func(t *testing.T, _, path string) { write(t, path, "b.txt", "b") }},
+		"commits found nowhere else": {before: func(t *testing.T, _, path string) {
+			write(t, path, "a.txt", "two\n")
+			commit(t, path)
+		}, keepBranch: true},
+		"commits another branch has": {before: func(t *testing.T, repo, path string) {
+			write(t, path, "a.txt", "two\n")
+			commit(t, path)
+			Git(repo, "branch", "merged", branch)
+		}},
+		"folder already gone": {before: func(t *testing.T, _, path string) { os.RemoveAll(path) }},
+		"forgotten by git": {before: func(t *testing.T, repo, path string) {
+			Git(repo, "worktree", "remove", path)
+			write(t, path, "left.txt", "x")
+		}},
+		"locked": {before: func(t *testing.T, repo, path string) { Git(repo, "worktree", "lock", path) }, keepTree: true, keepBranch: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := repo(t)
+			path := filepath.Join(t.TempDir(), "wt")
+			w, err := Worktree(dir, path, branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.before(t, dir, path)
+			if err := w.RemoveWorktree(); (err != nil) != tc.keepTree {
+				t.Errorf("err = %v", err)
+			}
+			if _, err := os.Stat(path); (err == nil) != tc.keepTree {
+				t.Errorf("worktree: %v", err)
+			}
+			if left, _ := Git(dir, "branch", "--list", branch); (left != "") != tc.keepBranch {
+				t.Errorf("branch = %q", left)
+			}
+		})
+	}
+}
+
+func TestRemoveWorktreeOfMissingRepo(t *testing.T) {
 	dir := repo(t)
 	path := filepath.Join(t.TempDir(), "wt")
 	w, err := Worktree(dir, path, "workstream/x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, path, "b.txt", "b")
-	if err := w.RemoveWorktree(); err == nil {
-		t.Error("removed a worktree with uncommitted work")
+	if err := os.Rename(dir, dir+"-moved"); err != nil {
+		t.Fatal(err)
 	}
-	os.Remove(filepath.Join(path, "b.txt"))
+	t.Cleanup(func() { os.RemoveAll(dir + "-moved") })
 	if err := w.RemoveWorktree(); err != nil {
 		t.Error(err)
 	}
-	if _, err := Git(dir, "rev-parse", "workstream/x"); err != nil {
-		t.Error("the branch should survive")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("worktree: %v", err)
+	}
+}
+
+func TestRemoveWorktreeLeavesWorkInPlaceAlone(t *testing.T) {
+	dir := repo(t)
+	w, err := InPlace(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "b.txt", "b")
+	if err := w.RemoveWorktree(); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "b.txt")); err != nil {
+		t.Error(err)
 	}
 }
 

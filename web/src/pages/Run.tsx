@@ -129,9 +129,9 @@ function RunView({ run }: { run: Run }) {
               <ConfirmButton
                 kind="quiet"
                 icon={Trash2}
-                confirm={run.workspace.type === "new" ? "Delete? The project is kept" : "Delete this run?"}
+                confirm={run.workspace.type === "new" ? "Delete? The project is kept" : run.workspace.repo ? "Delete? Uncommitted changes are lost" : "Delete this run?"}
                 aria-label="Delete run"
-                tip={`Delete this run and its history. ${run.workspace.type === "scratch" ? "Its files are deleted too" : run.workspace.repo ? "Its worktree goes too, but the branch is kept" : "The project folder is kept"}`}
+                tip={`Delete this run and its history. ${run.workspace.type === "scratch" ? "Its files are deleted too" : run.workspace.repo ? "Its worktree goes too, with any uncommitted changes. Its branch is kept only if it has commits found nowhere else" : "The project folder is kept"}`}
                 onClick={async () => {
                   if (await attempt(() => del(`/runs/${run.id}`), "Run deleted")) navigate("/");
                 }}

@@ -176,6 +176,8 @@ The Changes view compares the workspace with a snapshot taken when the run start
 - In worktree runs, all shell steps get `WORKSPACE_REPO`, the path of the original repo, to copy files from. It is unset in other runs, even if Workstream inherited a value.
 - Nothing is copied automatically **(call)**: that would spread secrets unasked, and a copied `.venv` breaks because it holds absolute paths.
 
+Deleting a finished run deletes its record and any scratch files. Projects and repos worked on in place are kept. A worktree is deleted along with its uncommitted changes, which the confirmation says. Its branch is deleted too, unless it holds commits that no other branch, tag or remote has. A worktree locked in git is left alone and the run is kept.
+
 ## 6. Architecture
 
 ```

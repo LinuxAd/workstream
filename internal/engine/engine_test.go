@@ -470,6 +470,50 @@ func TestFailureThenFreshRerunAndDelete(t *testing.T) {
 	}
 }
 
+func TestDeleteFailedWorktreeRun(t *testing.T) {
+	for name, tc := range map[string]struct{ run string }{
+		"with uncommitted edits": {"echo half-done > a.txt; echo new > b.txt; exit 1"},
+		"with a clean worktree":  {"exit 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, echo)
+			f.open()
+			t.Cleanup(f.e.Close)
+			repo := t.TempDir()
+			f.must(os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o644))
+			for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "x"}} {
+				_, err := workspace.Git(repo, args...)
+				f.must(err)
+			}
+			const branch = "workstream/t-r"
+			ws, err := workspace.Worktree(repo, filepath.Join(f.dir, "worktrees", "r"), branch)
+			f.must(err)
+			w, issues := workflow.Parse([]byte("name: T\nsteps:\n  - {id: edit, type: shell, run: '" + tc.run + "'}\n"))
+			if len(issues) > 0 {
+				t.Fatal(issues)
+			}
+			f.must(f.e.Start("r", "T", "s/t", w, nil, ws))
+			f.wait(Failed)
+
+			if err := f.e.Delete("r"); err != nil {
+				t.Errorf("a failed run could not be deleted: %v", err)
+			}
+			if _, err := f.e.Get("r"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("the run is still listed: %v", err)
+			}
+			if _, err := os.Stat(ws.Path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the worktree is still there: %v", err)
+			}
+			// The run committed nothing, so its branch holds no work to keep.
+			left, err := workspace.Git(repo, "branch", "--list", branch)
+			f.must(err)
+			if left != "" {
+				t.Errorf("the branch was left behind: %s", left)
+			}
+		})
+	}
+}
+
 func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx context.Context, n int, req harness.Request) (string, error)) (*fixture, *[]string) {
 	t.Helper()
 	var started []string
