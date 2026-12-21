@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, routers, structuredActivity, takeOverCommand } from "./harness";
+import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, routers, structuredActivity, takeOverCommand } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -169,5 +169,18 @@ describe("modelChoices", () => {
     const label = (v: string) => modelChoices(config, "pi").find((m) => m.value === v)?.label;
     expect(label("opus")).toBe("openrouter/x, from Settings");
     expect(label("haiku")).toBe("Pi's default");
+  });
+});
+
+describe("pastDecisions", () => {
+  const attempt = { status: "failed", started_at: "" } as const;
+
+  it("keeps a failed agent decision, so its model can be seen", () => {
+    const failed = { ...attempt, reason: "yolo", models: ["a/one"], error: "invalid decision JSON" };
+    expect(pastDecisions([failed])).toEqual([failed]);
+  });
+
+  it("leaves out a decision still being made, and attempts with nothing to show", () => {
+    expect(pastDecisions([{ ...attempt, status: "running", reason: "yolo", models: ["a/one"] }, { ...attempt, reason: "approved" }])).toEqual([]);
   });
 });

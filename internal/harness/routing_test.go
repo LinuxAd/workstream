@@ -95,3 +95,15 @@ func TestPiWithoutTierLoadsNoExtension(t *testing.T) {
 		t.Errorf("args = %s", b)
 	}
 }
+
+func TestPiCostTierOnMappedRouter(t *testing.T) {
+	dir := t.TempDir()
+	p := Pi{Bin: script(t, tierPi), Models: map[string]string{"openrouter/auto-code": "openrouter/auto-code@high"},
+		sleep: func(context.Context, time.Duration) error { return nil }}
+	if _, err := p.Run(context.Background(), Request{Dir: dir, Model: "openrouter/auto-code"}, func(Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "args.txt")); strings.Contains(string(b), "@") {
+		t.Errorf("the tier reached Pi: %s", b)
+	}
+}

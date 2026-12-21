@@ -11,7 +11,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -582,13 +582,14 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
   const act = (action: "approve" | "revise") => async () => {
     if (await attempt(() => post(`/runs/${run.id}/steps/${def.id}/${action}`, { text, fields }))) setText("");
   };
-  const past = state.attempts.filter((a) => a.message);
+  const past = pastDecisions(state.attempts);
+  const deciding = modelSummary(state.attempts.at(-1) ?? {});
   const needed = (def.fields ?? []).find((f) => f.required && !(fields[f.id] ?? f.default ?? "").trim());
 
   return (
     <div className="work">
       <div className="scroll pad handoff">
-        {state.status === "running" && <p className="muted">An agent is reviewing this handoff…{state.attempts.at(-1)?.models && ` ${modelSummary(state.attempts.at(-1)!).text}`}</p>}
+        {state.status === "running" && <p className="muted" {...tip(deciding.all && `Models used: ${deciding.all}`)}>An agent is reviewing this handoff…{state.attempts.at(-1)?.models && ` ${deciding.text}`}</p>}
         {state.error && <Failure>{state.error}</Failure>}
         {def.message && (
           <div className={`ask ${waiting ? "turn" : ""}`}>
@@ -600,8 +601,8 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
             <summary>{waiting ? `${plural(past.length, "round")} of feedback so far` : "Decision history"}</summary>
             {past.map((a, i) => (
               <blockquote key={i}>
-                {a.message}
-                <span className="muted">{a.reason === "yolo" ? `Agent decision${a.models ? ` · ${modelSummary(a).text}` : ""}` : a.reason === "revised" ? "Changes requested" : "Approved"}</span>
+                {a.message ?? a.error}
+                <span className="muted" {...tip(modelSummary(a).all && `Models used: ${modelSummary(a).all}`)}>{a.reason === "yolo" ? `Agent decision${a.models ? ` · ${modelSummary(a).text}` : ""}` : a.reason === "revised" ? "Changes requested" : "Approved"}</span>
               </blockquote>
             ))}
           </details>

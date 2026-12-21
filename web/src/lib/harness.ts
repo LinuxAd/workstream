@@ -50,6 +50,10 @@ export function modelSummary({ model, models = [] }: Pick<Attempt, "model" | "mo
   return { text: `${model} → ${used}`, all };
 }
 
+/** A handoff's earlier decisions. A failed agent decision has no message, but its model and error are worth seeing. */
+export const pastDecisions = (attempts: Attempt[]) =>
+  attempts.filter((a) => a.message || (a.reason === "yolo" && a.models && a.status !== "running"));
+
 /** Claude and Pi accept a model directly; other commands need a placeholder. */
 export function commandUsesModel(config: HarnessConfig, name: string): boolean {
   return name === "claude" || name === "pi" || hasModelPlaceholder(config, name);

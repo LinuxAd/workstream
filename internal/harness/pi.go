@@ -85,6 +85,7 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		}
 		defer remove()
 		req.Model, p.extension = model, path
+		p.Models = nil // already applied, and must not put the tier back
 	}
 	var total Result
 	var models []string
