@@ -43,6 +43,47 @@ steps:
     run: make test build smoke
     on_fail: { retry: change, max: 2 }
 
+  - id: rebase
+    name: Commit and rebase
+    type: shell
+    timeout_minutes: 30
+    # Apart from landing, so that only failures the agent can fix are sent back to it.
+    on_fail: { retry: change, max: 2 }
+    run: |
+      set -euo pipefail
+      fail() { echo "$1" >&2; exit 1; }
+      if [[ -e .workstream/landed ]]; then exit 0; fi
+      if [[ -d $(git rev-parse --git-path rebase-merge) ]]; then
+        fail "A rebase is still in progress in this folder. Resolve any conflicts and finish it with git rebase --continue."
+      fi
+
+      # Everything this run did becomes one commit, including any commits the agent made itself.
+      git reset -q --soft "$(git merge-base HEAD refs/heads/main)"
+      git add -A
+      if git diff --cached --quiet; then
+        fail "Nothing was changed, so there is nothing to land."
+      fi
+      grep -viE '^co-authored-by:|generated with .*claude' .workstream/message.txt > .workstream/commit.txt ||
+        fail "The commit message in .workstream/message.txt is empty."
+      git commit -q -F .workstream/commit.txt
+
+      # The marker outlives a failure, so a rerun cannot land a rebased change that was never checked.
+      # Main can move again during the checks, so look again after them.
+      while true; do
+        tip=$(git rev-parse refs/heads/main)
+        if ! git merge-base --is-ancestor "$tip" HEAD; then
+          echo "== main has moved on. Rebasing"
+          touch .workstream/recheck
+          if ! git rebase -q "$tip"; then
+            git rebase --abort
+            fail "The change could not be rebased onto newer work on main, usually because of a conflict. Git's reason is above. The rebase was undone and nothing was landed. To fix it, run git rebase main in this folder, resolve the conflicts so that both changes keep working, and finish the rebase. Committing is fine for this. Do not touch any other folder, or the main branch itself."
+          fi
+        fi
+        if [[ ! -e .workstream/recheck ]]; then break; fi
+        make test build smoke
+        rm .workstream/recheck
+      done
+
   - id: land
     name: Land, push and install
     type: shell
@@ -55,32 +96,8 @@ steps:
       if [[ $(git -C "$checkout" symbolic-ref -q --short HEAD) != main ]]; then
         fail "$checkout is not on main. Switch it to main, then rerun this step. Nothing was landed."
       fi
-      if [[ ! -e .workstream/landed ]]; then
-        tip=$(git rev-parse refs/heads/main)
-
-        # Everything this run did becomes one commit, including any commits the agent made itself.
-        git reset -q --soft "$(git merge-base HEAD "$tip")"
-        git add -A
-        if git diff --cached --quiet; then
-          fail "Nothing was changed, so there is nothing to land."
-        fi
-        grep -viE '^co-authored-by:|generated with .*claude' .workstream/message.txt > .workstream/commit.txt ||
-          fail "The commit message in .workstream/message.txt is empty."
-        git commit -q -F .workstream/commit.txt
-
-        # The marker outlives a failure, so a rerun cannot land a rebased change that was never checked.
-        if ! git merge-base --is-ancestor "$tip" HEAD; then
-          echo "== main has moved on. Rebasing"
-          touch .workstream/recheck
-          if ! git rebase -q "$tip"; then
-            git rebase --abort
-            fail "The change could not be rebased onto newer work on main, usually because of a conflict. Git's reason is above. Nothing was landed, and the run's branch is as it was."
-          fi
-        fi
-        if [[ -e .workstream/recheck ]]; then
-          make test build smoke
-          rm .workstream/recheck
-        fi
+      if [[ ! -e .workstream/landed ]] && ! git merge-base --is-ancestor refs/heads/main HEAD; then
+        fail "main has moved on again. Rerun the step before this one. Nothing was landed."
       fi
 
       commit=$(git rev-parse HEAD)

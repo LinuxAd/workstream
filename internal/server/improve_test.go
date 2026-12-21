@@ -145,13 +145,57 @@ func TestImproveRefusals(t *testing.T) {
 	}
 }
 
-// TestLand runs the real script of the land step.
+func TestImproveSendsConflictsBack(t *testing.T) {
+	h, _ := newServer(t)
+	projects := t.TempDir()
+	repo := filepath.Join(projects, "ws")
+	log := fakeSelf(t, repo)
+
+	settings := telemetrySettings(t, h)
+	settings.ProjectsDir = projects
+	settings.DefaultHarness = "fake"
+	// The first call changes a line that main then changes too. The second resolves the conflict.
+	settings.Harnesses = map[string]config.Harness{"fake": {Command: []string{"sh", "-c", `
+		if test -e .workstream/message.txt; then
+			git rebase main
+			echo both > app.txt
+			git add app.txt
+			GIT_EDITOR=true git rebase --continue
+		else
+			mkdir -p .workstream
+			echo "feat: tweak" > .workstream/message.txt
+			echo ours > app.txt
+			cd "$1" && echo theirs > app.txt && git commit -qam other && git push -q origin main
+		fi
+		echo done`, "fake", repo}}}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", map[string]string{"request": "x"}, 200))
+	run := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+	if run.Status != engine.Succeeded || len(run.Steps["change"].Attempts) != 2 {
+		t.Fatalf("run %s: %+v %+v", run.Status, run.Steps["rebase"], run.Steps["land"])
+	}
+	remote := gitIn(t, repo, "remote", "get-url", "origin")
+	if got := gitIn(t, remote, "log", "--format=%s", "main"); got != "feat: tweak\nother\nstart" {
+		t.Errorf("history of the remote main: %q", got)
+	}
+	if got := gitIn(t, remote, "show", "main:app.txt"); got != "both" {
+		t.Errorf("app.txt = %q", got)
+	}
+	if got := readLog(t, log); got != "test build smoke test build smoke test build smoke install" {
+		t.Errorf("make targets: %s", got)
+	}
+}
+
+// TestLand runs the real scripts of the rebase and land steps.
 func TestLand(t *testing.T) {
 	w, issues := workflow.Parse(improveYAML)
 	if len(issues) > 0 {
 		t.Fatal(issues)
 	}
-	script := w.Step("land").Run
+	if w.Step("land").OnFail != nil {
+		t.Error("a failure to land, push or install must not be sent to an agent")
+	}
 
 	type fixture struct{ repo, tree, log string }
 	setup := func(t *testing.T) fixture {
@@ -166,9 +210,18 @@ func TestLand(t *testing.T) {
 	}
 	land := func(t *testing.T, f fixture, wantErr string) {
 		t.Helper()
-		cmd := exec.Command("bash", "-c", script)
-		cmd.Dir = f.tree
-		out, err := cmd.CombinedOutput()
+		var out []byte
+		var err error
+		for _, step := range []string{"rebase", "land"} {
+			cmd := exec.Command("bash", "-c", w.Step(step).Run)
+			cmd.Dir = f.tree
+			var b []byte
+			b, err = cmd.CombinedOutput()
+			out = append(out, b...)
+			if err != nil {
+				break
+			}
+		}
 		if (err != nil) != (wantErr != "") || !strings.Contains(string(out), wantErr) {
 			t.Fatalf("err %v, want %q, output:\n%s", err, wantErr, out)
 		}
@@ -314,5 +367,18 @@ func TestLand(t *testing.T) {
 		if got := gitIn(t, f.tree, "status", "--porcelain", "--branch"); got != "## run" {
 			t.Errorf("the rebase was not undone: %q", got)
 		}
+	})
+
+	t.Run("an unfinished rebase is not committed", func(t *testing.T) {
+		f := setup(t)
+		write(t, filepath.Join(f.tree, "app.txt"), "new\n")
+		commitAll(t, f.tree, "by the agent")
+		write(t, filepath.Join(f.repo, "app.txt"), "different\n")
+		commitAll(t, f.repo, "other")
+		if _, err := workspace.Git(f.tree, "rebase", "main"); err == nil {
+			t.Fatal("expected a conflict")
+		}
+		land(t, f, "still in progress")
+		history(t, f, "other, start")
 	})
 }
