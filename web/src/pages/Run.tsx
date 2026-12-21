@@ -10,7 +10,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity, takeOverCommand } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -302,13 +302,14 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
 
   const agent = def.type === "agent";
   const shown = tab ?? (running || !agent || !attempt.output ? "activity" : "result");
+  const models = modelSummary(attempt);
   return (
     <div className="work">
       <div className="work-head">
         <StatusBadge status={attempt.status} />
-        <span className="muted">
+        <span className="muted" {...tip(agent && models.all ? `Models used: ${models.all}` : undefined)}>
           {duration(attempt.started_at, attempt.finished_at, now)}
-          {agent && ` · ${attempt.harness ? harnessLabel(attempt.harness) : "legacy harness"}${attempt.harness ? ` · ${attempt.model || "harness default"}` : ""}`}
+          {agent && ` · ${attempt.harness ? harnessLabel(attempt.harness) : "legacy harness"}${attempt.harness ? ` · ${models.text}` : ""}`}
           {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
           {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
         </span>
@@ -586,7 +587,7 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
   return (
     <div className="work">
       <div className="scroll pad handoff">
-        {state.status === "running" && <p className="muted">An agent is reviewing this handoff…</p>}
+        {state.status === "running" && <p className="muted">An agent is reviewing this handoff…{state.attempts.at(-1)?.models && ` ${modelSummary(state.attempts.at(-1)!).text}`}</p>}
         {state.error && <Failure>{state.error}</Failure>}
         {def.message && (
           <div className={`ask ${waiting ? "turn" : ""}`}>
@@ -599,7 +600,7 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
             {past.map((a, i) => (
               <blockquote key={i}>
                 {a.message}
-                <span className="muted">{a.reason === "yolo" ? "Agent decision" : a.reason === "revised" ? "Changes requested" : "Approved"}</span>
+                <span className="muted">{a.reason === "yolo" ? `Agent decision${a.models ? ` · ${modelSummary(a).text}` : ""}` : a.reason === "revised" ? "Changes requested" : "Approved"}</span>
               </blockquote>
             ))}
           </details>

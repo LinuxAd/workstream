@@ -732,6 +732,10 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 				e.changed(r, r.Status)
 				return
 			}
+			if ev.Kind == harness.KindModel {
+				e.addModel(r, s, n, ev.Text)
+				return
+			}
 			emit(ev)
 		})
 		if err != nil || question(res.Output) != "" {
@@ -753,6 +757,14 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		}
 		return res, nil
 	}, nil
+}
+
+// addModel records a model that answered in attempt n, and publishes it.
+func (e *Engine) addModel(r *Run, s *Step, n int, model string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s.Attempts[n].Models = append(s.Attempts[n].Models, model)
+	e.changed(r, r.Status)
 }
 
 func lastOutput(s *Step) string {

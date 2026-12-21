@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,5 +68,20 @@ steps:
 	r := f.wait(Failed)
 	if !strings.Contains(r.Steps["review"].Error, "decision") {
 		t.Fatal(r.Steps["review"].Error)
+	}
+}
+
+func TestYoloAttemptRecordsModels(t *testing.T) {
+	f := start(t, `
+steps:
+  - {id: review, type: handoff, message: Review}
+`, func(_ context.Context, _ int, _ harness.Request) (string, error) {
+		return `{"action":"approve","comment":"Fine"}`, nil
+	})
+	f.h.model = "vendor/served"
+	f.wait(Waiting)
+	f.must(f.e.EnableYolo("r"))
+	if a := f.wait(Succeeded).Steps["review"].Attempts[0]; !slices.Equal(a.Models, []string{"vendor/served"}) {
+		t.Errorf("models = %v", a.Models)
 	}
 }

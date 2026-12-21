@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,8 +71,9 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	}
 	model := p.model(req.Model)
 	var total Result
+	var models []string
 	for retries := 0; ; retries++ {
-		res, err := p.runOnce(ctx, req, emit)
+		res, err := p.runOnce(ctx, req, &models, emit)
 		total.CostUSD += res.CostUSD
 		total.Turns += res.Turns
 		res.CostUSD, res.Turns = total.CostUSD, total.Turns
@@ -97,8 +99,9 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	}
 }
 
-func (p Pi) runOnce(ctx context.Context, req Request, emit func(Event)) (Result, error) {
-	s := &piStream{dir: req.Dir, emit: emit}
+func (p Pi) runOnce(ctx context.Context, req Request, models *[]string, emit func(Event)) (Result, error) {
+	s := &piStream{dir: req.Dir, emit: emit, models: *models}
+	defer func() { *models = s.models }()
 	err := execOutput(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
 	res, serr := s.result()
 	switch {
@@ -139,11 +142,13 @@ type piLine struct {
 	Type    string `json:"type"`
 	ID      string `json:"id"` // session header
 	Message struct {
-		Role         string          `json:"role"`
-		Content      json.RawMessage `json:"content"`
-		StopReason   string          `json:"stopReason"`
-		ErrorMessage string          `json:"errorMessage"`
-		Usage        struct {
+		Role          string          `json:"role"`
+		Model         string          `json:"model"`         // as requested
+		ResponseModel string          `json:"responseModel"` // as reported by the provider, if it does
+		Content       json.RawMessage `json:"content"`
+		StopReason    string          `json:"stopReason"`
+		ErrorMessage  string          `json:"errorMessage"`
+		Usage         struct {
 			Cost struct {
 				Total float64 `json:"total"`
 			} `json:"cost"`
@@ -166,8 +171,9 @@ type piStream struct {
 	dir  string
 	emit func(Event)
 
-	header    string // session id from the header, held until Pi has answered
-	sessionID string // set once announced
+	header    string   // session id from the header, held until Pi has answered
+	sessionID string   // set once announced
+	models    []string // reported so far, including by earlier tries
 	cost      float64
 	turns     int
 	last      *piLine // the last assistant message
@@ -210,6 +216,14 @@ func (s *piStream) assistant(l piLine) {
 	if s.sessionID == "" && s.header != "" {
 		s.sessionID = s.header
 		s.emit(Event{Kind: KindSession, Text: s.sessionID})
+	}
+	model := l.Message.ResponseModel
+	if model == "" && l.Message.StopReason != "error" {
+		model = l.Message.Model
+	}
+	if model != "" && !slices.Contains(s.models, model) {
+		s.models = append(s.models, model)
+		s.emit(Event{Kind: KindModel, Text: model})
 	}
 	s.cost += l.Message.Usage.Cost.Total
 	s.turns++

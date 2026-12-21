@@ -87,7 +87,7 @@ When an agent stops, **Continue** lets you choose another harness or model. If C
 
 ### Pi
 
-[Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls and cost, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
+[Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls, cost and the models that answered, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
 
 Workflows usually ask for `haiku`, `sonnet` or `opus`. For zero-cost work, prefer Pi with `model: openrouter/free`, which lets OpenRouter choose an available free model. Say in Settings which Pi model to use for each shorthand, or in `config.yaml`:
 

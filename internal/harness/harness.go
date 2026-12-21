@@ -38,6 +38,9 @@ const (
 	// KindSession carries the session id in Text. The engine stores it and
 	// does not show it.
 	KindSession = "session"
+	// KindModel carries, in Text, a model that answered. It can differ from
+	// the one requested. The engine stores it with the attempt.
+	KindModel = "model"
 )
 
 type Request struct {

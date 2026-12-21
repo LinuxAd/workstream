@@ -124,7 +124,13 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step) {
 						e.processes[pk] = pid
 					}
 				})
-				res, err = h.Run(tctx, req, log.emit)
+				res, err = h.Run(tctx, req, func(ev harness.Event) {
+					if ev.Kind == harness.KindModel {
+						e.addModel(r, s, n, ev.Text)
+						return
+					}
+					log.emit(ev)
+				})
 				stop()
 				e.release()
 			}

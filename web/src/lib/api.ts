@@ -103,6 +103,7 @@ export interface Attempt {
   reason: string;
   harness?: string;
   model?: string;
+  models?: string[];
   message?: string;
   prompt?: string;
   status: Status;

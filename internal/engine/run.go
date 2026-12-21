@@ -100,7 +100,8 @@ const (
 type Attempt struct {
 	Reason     string     `json:"reason"`
 	Harness    string     `json:"harness,omitempty"`
-	Model      string     `json:"model,omitempty"`
+	Model      string     `json:"model,omitempty"`  // as requested
+	Models     []string   `json:"models,omitempty"` // those that answered, as the harness reports them
 	Message    string     `json:"message,omitempty"`
 	Prompt     string     `json:"prompt,omitempty"`
 	Status     Status     `json:"status"`

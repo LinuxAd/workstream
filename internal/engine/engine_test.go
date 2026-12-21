@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,8 @@ type scripted struct {
 	mu       sync.Mutex
 	requests []harness.Request
 	resumes  bool
-	silent   int // how many calls, from the first, end before a session is reported
+	model    string // reported as the one that answered
+	silent   int    // how many calls, from the first, end before a session is reported
 	fn       func(ctx context.Context, n int, req harness.Request) (string, error)
 }
 
@@ -43,6 +45,9 @@ func (s *scripted) Run(ctx context.Context, req harness.Request, emit func(harne
 		id = ""
 	} else {
 		emit(harness.Event{Kind: harness.KindSession, Text: id})
+	}
+	if s.model != "" {
+		emit(harness.Event{Kind: harness.KindModel, Text: s.model})
 	}
 	emit(harness.Event{Kind: harness.KindText, Text: "working"})
 	out, err := s.fn(ctx, n, req)
@@ -754,5 +759,33 @@ func TestSessionIsPublishedAtOnce(t *testing.T) {
 		case <-end:
 			t.Fatal("no event arrived")
 		}
+	}
+}
+
+func TestReportedModelsArePublishedAtOnce(t *testing.T) {
+	release := make(chan struct{})
+	f := newFixture(t, func(context.Context, int, harness.Request) (string, error) { <-release; return "ok", nil })
+	f.h.model = "vendor/served"
+	f.open()
+	t.Cleanup(func() { f.e.Close() })
+	w, issues := workflow.Parse([]byte("name: T\nsteps: [{id: a, type: agent, prompt: go}]"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	f.must(f.e.Start("r", "T", "s/t", w, nil, workspace.Workspace{Path: f.ws}))
+	var during []string
+	for end := time.Now().Add(5 * time.Second); len(during) == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if as := f.run().Steps["a"].Attempts; len(as) > 0 {
+			during = as[0].Models
+		}
+	}
+	close(release)
+	r := f.wait(Succeeded)
+	if !slices.Equal(during, []string{"vendor/served"}) || !slices.Equal(r.Steps["a"].Attempts[0].Models, during) {
+		t.Errorf("models while running = %v, afterwards = %v", during, r.Steps["a"].Attempts[0].Models)
+	}
+	b, err := os.ReadFile(eventPath(f.e.runDir("r"), "a", 0))
+	if err != nil || strings.Contains(string(b), "vendor/served") {
+		t.Errorf("the model belongs on the attempt, not in its activity: %s, %v", b, err)
 	}
 }

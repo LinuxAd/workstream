@@ -38,6 +38,18 @@ export function continuationChoice(
   };
 }
 
+/** The model asked for and those that answered, which differ when a router or a shorthand chose. `all` is set when `text` is shortened. */
+export function modelSummary({ model, models = [] }: Pick<Attempt, "model" | "models">): { text: string; all?: string } {
+  if (models.length === 0) return { text: model || "harness default" };
+  const short = models.length > 2;
+  const used = short ? `${models.slice(0, 2).join(", ")} +${models.length - 2} more` : models.join(", ");
+  const all = short ? models.join(", ") : undefined;
+  if (!model) return { text: used, all };
+  // Pi's name for a model starts with its provider, which the reported name lacks.
+  if (models.length === 1 && (model === models[0] || model.endsWith(`/${models[0]}`))) return { text: model };
+  return { text: `${model} → ${used}`, all };
+}
+
 /** Claude and Pi accept a model directly; other commands need a placeholder. */
 export function commandUsesModel(config: HarnessConfig, name: string): boolean {
   return name === "claude" || name === "pi" || hasModelPlaceholder(config, name);

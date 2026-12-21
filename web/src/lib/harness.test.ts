@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity, takeOverCommand } from "./harness";
+import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -124,4 +124,32 @@ it("builds the commands that take over a session", () => {
   expect(takeOverCommand("pi", "s1")).toBe("pi --session s1");
   expect(takeOverCommand(undefined, "s1")).toBe("claude --resume s1"); // from before the harness was recorded
   expect(takeOverCommand("codex", "s1")).toBeUndefined();
+});
+
+describe("modelSummary", () => {
+  const text = (model?: string, models?: string[]) => modelSummary({ model, models }).text;
+
+  it("shows what was asked for and what answered", () => {
+    expect(text("openrouter/auto-code", ["a/one", "b/two"])).toBe("openrouter/auto-code → a/one, b/two");
+    expect(text("opus", ["a/one"])).toBe("opus → a/one");
+  });
+
+  it("shows a model once when it is the one asked for", () => {
+    expect(text("a/one", ["a/one"])).toBe("a/one");
+    expect(text("openrouter/a/one", ["a/one"])).toBe("openrouter/a/one");
+  });
+
+  it("shows the reported model when none was asked for", () => {
+    expect(text(undefined, ["a/one"])).toBe("a/one");
+  });
+
+  it("falls back to what was asked for", () => {
+    expect(text("opus")).toBe("opus");
+    expect(text()).toBe("harness default");
+  });
+
+  it("shortens a long list and keeps the whole one", () => {
+    expect(modelSummary({ model: "openrouter/free", models: ["a", "b"] }).all).toBeUndefined();
+    expect(modelSummary({ model: "openrouter/free", models: ["a", "b", "c", "d"] })).toEqual({ text: "openrouter/free → a, b +2 more", all: "a, b, c, d" });
+  });
 });

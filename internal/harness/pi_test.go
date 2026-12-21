@@ -159,12 +159,12 @@ cat >> prompts.txt
 printf '\n' >> prompts.txt
 echo '{"type":"session","id":"s'"$n"'"}'
 if [ "$n" -lt 3 ]; then
-  echo '{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"API Error: 429 rate limit exceeded","usage":{"cost":{"total":0.25}}}}'
+  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/one","content":[],"stopReason":"error","errorMessage":"API Error: 429 rate limit exceeded","usage":{"cost":{"total":0.25}}}}'
 else
-  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"cost":{"total":0.25}}}}'
+  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/two","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"cost":{"total":0.25}}}}'
 fi`)
 	var delays []time.Duration
-	var notices []string
+	var notices, models []string
 	p := Pi{Bin: bin, sleep: func(_ context.Context, delay time.Duration) error {
 		delays = append(delays, delay)
 		return nil
@@ -173,7 +173,13 @@ fi`)
 		if e.Kind == KindNotice {
 			notices = append(notices, e.Text)
 		}
+		if e.Kind == KindModel {
+			models = append(models, e.Text)
+		}
 	})
+	if got := strings.Join(models, " "); got != "m/one m/two" {
+		t.Errorf("models = %q, want each once across retries", got)
+	}
 	if err != nil || res.Output != "done" || res.SessionID != "s3" || res.CostUSD != 0.75 || res.Turns != 3 {
 		t.Fatalf("res = %+v, err = %v", res, err)
 	}
@@ -238,5 +244,28 @@ func TestPiPassedThroughModelHasNoNotice(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPiReportsModels(t *testing.T) {
+	bin := script(t, `cat >/dev/null
+say() { echo '{"type":"message_end","message":{"role":"assistant",'"$1"'"content":[{"type":"text","text":"ok"}],"stopReason":"'"$2"'"}}'; }
+say '"model":"openrouter/auto-code","responseModel":"a/one",' toolUse
+say '"model":"openrouter/auto-code","responseModel":"b/two",' toolUse
+say '"model":"openrouter/auto-code","responseModel":"a/one",' toolUse
+say '"model":"never-answered",' error
+say '' toolUse
+say '"model":"gemini-pro",' stop`)
+	var models []string
+	_, err := Pi{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir()}, func(e Event) {
+		if e.Kind == KindModel {
+			models = append(models, e.Text)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(models, " "); got != "a/one b/two gemini-pro" {
+		t.Errorf("models = %q", got)
 	}
 }
