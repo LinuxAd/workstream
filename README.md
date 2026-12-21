@@ -18,7 +18,7 @@ workstream      # opens http://localhost:4400
 
 Then add a source of workflows, such as `git@github.com:LinuxAd/workstream-workflows.git`, and run **Take the tour**.
 
-To open Workstream on another device, run `workstream --lan` and open one of the network addresses printed in the terminal. Sign in with the username `workstream` and the password printed for that launch. Network access is unencrypted, including the password: use it only on a network you trust, and do not expose the port to the internet. The server listens on all IPv4 interfaces; restart it if its network addresses change. Local access and terminal commands still work without a password.
+To open Workstream on another device, run `workstream --lan` and open one of the network addresses printed in the terminal. Sign in with the username `workstream` and the password printed for that launch. To use the same password across launches, set `lan_password: "your password"` in `~/.workstream/config.yaml` (or in `config.yaml` under `WORKSTREAM_HOME`); keep the file private. An empty or absent password generates a fresh one each launch. Restart Workstream after changing it. Network access is unencrypted, including the password: use it only on a network you trust, and do not expose the port to the internet. The server listens on all IPv4 interfaces; restart it if its network addresses change. Local access and terminal commands still work without a password.
 
 ## How it works
 

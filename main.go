@@ -137,6 +137,17 @@ func validate(files []string) int {
 	return code
 }
 
+func networkPassword(configured string) (string, error) {
+	if configured != "" {
+		return configured, nil
+	}
+	password := make([]byte, 24)
+	if _, err := rand.Read(password); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(password), nil
+}
+
 func serve(port int, open, lan bool) error {
 	home := os.Getenv("WORKSTREAM_HOME")
 	if home == "" {
@@ -164,11 +175,10 @@ func serve(port int, open, lan bool) error {
 				lanHosts = append(lanHosts, ip.String())
 			}
 		}
-		password := make([]byte, 24)
-		if _, err := rand.Read(password); err != nil {
+		lanPassword, err = networkPassword(cfg.Get().LANPassword)
+		if err != nil {
 			return err
 		}
-		lanPassword = base64.RawURLEncoding.EncodeToString(password)
 		address = "0.0.0.0"
 	}
 	// Listen before loading runs, so that a second copy stops here and does
@@ -222,7 +232,11 @@ func serve(port int, open, lan bool) error {
 		if len(lanHosts) == 0 {
 			log.Print("No network IPv4 addresses found; restart Workstream after connecting")
 		}
-		log.Printf("Network login: user workstream, password %s", lanPassword)
+		if cfg.Get().LANPassword == "" {
+			log.Printf("Network login: user workstream, password %s", lanPassword)
+		} else {
+			log.Print("Network login: user workstream, password from config.yaml")
+		}
 		log.Print("Network access is unencrypted; use only on a network you trust")
 	}
 	if open {

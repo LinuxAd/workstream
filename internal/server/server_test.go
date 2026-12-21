@@ -88,6 +88,45 @@ func do(h http.Handler, method, path, body string, edit ...func(*http.Request)) 
 	return w
 }
 
+func TestLANPasswordSettings(t *testing.T) {
+	s, home := newTestServer(t)
+	if err := os.WriteFile(filepath.Join(home, "config.yaml"), []byte("lan_password: 'test password'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Config = cfg
+	if got := cfg.Get().LANPassword; got != "test password" {
+		t.Fatalf("password = %q", got)
+	}
+	h := s.Handler()
+	w := do(h, "GET", "/api/settings", "")
+	if w.Code != 200 || strings.Contains(w.Body.String(), "test password") || strings.Contains(w.Body.String(), "lan_password") {
+		t.Fatalf("settings expose password: %d %s", w.Code, w.Body)
+	}
+	var settings struct{ Config map[string]any }
+	if err := json.Unmarshal(w.Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.Config["lan_password"] = "replacement"
+	b, err := json.Marshal(settings.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, "PUT", "/api/settings", string(b)); w.Code != 200 {
+		t.Fatal(w.Body)
+	}
+	cfg, err = config.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Get().LANPassword; got != "test password" {
+		t.Errorf("saved password = %q", got)
+	}
+}
+
 func TestGuard(t *testing.T) {
 	h, _ := newServer(t)
 	origin := func(o string) func(*http.Request) { return func(r *http.Request) { r.Header.Set("Origin", o) } }

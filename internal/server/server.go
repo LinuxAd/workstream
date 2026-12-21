@@ -863,7 +863,8 @@ func (s *Server) saveSettings(r *http.Request) (any, error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	err = s.Config.Update(func(c *config.Config) error {
-		in.Sources = c.Sources // changed only through /api/sources
+		in.Sources = c.Sources         // changed only through /api/sources
+		in.LANPassword = c.LANPassword // changed only in config.yaml
 		*c = in
 		return nil
 	})

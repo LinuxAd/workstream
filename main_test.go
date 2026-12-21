@@ -26,6 +26,23 @@ func TestStartFlags(t *testing.T) {
 	}
 }
 
+func TestNetworkPassword(t *testing.T) {
+	if got, err := networkPassword("fixed password"); err != nil || got != "fixed password" {
+		t.Fatalf("configured password = %q, %v", got, err)
+	}
+	first, err := networkPassword("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := networkPassword("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 32 || len(second) != 32 || first == second {
+		t.Error("expected a fresh generated password each time")
+	}
+}
+
 func TestUsageDocumentsLAN(t *testing.T) {
 	for _, want := range []string{"[--lan]", "local network", "network you trust"} {
 		if !strings.Contains(usage, want) {

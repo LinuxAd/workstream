@@ -24,6 +24,7 @@ type Config struct {
 	Notifications  bool               `yaml:"notifications" json:"notifications"`
 	ClaudeHooks    bool               `yaml:"claude_hooks" json:"claude_hooks"`
 	Telemetry      bool               `yaml:"telemetry" json:"telemetry"`
+	LANPassword    string             `yaml:"lan_password,omitempty" json:"-"`
 	Sources        []Source           `yaml:"sources" json:"sources"`
 	PiModels       map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
 	Harnesses      map[string]Harness `yaml:"harnesses" json:"harnesses"`
