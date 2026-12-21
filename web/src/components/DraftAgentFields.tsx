@@ -1,5 +1,6 @@
 import type { AgentChoice, Settings } from "../lib/api";
-import { commandUsesModel, harnessLabel, harnessNames, modelHelp } from "../lib/harness";
+import { commandUsesModel, harnessLabel, harnessNames, modelChoices, modelHelp } from "../lib/harness";
+import { ModelInput } from "./ModelInput";
 import { Labelled } from "./ui";
 
 export function DraftAgentFields({ settings, value, onChange, disabled }: {
@@ -24,11 +25,11 @@ export function DraftAgentFields({ settings, value, onChange, disabled }: {
       </Labelled>
       {commandUsesModel(config, harness) && (
         <Labelled label="Model" help={modelHelp(config, harness)}>
-          <input
+          <ModelInput
+            choices={modelChoices(config, harness)}
             value={value.model ?? ""}
             disabled={disabled}
             placeholder={(harness === usual && config.default_model) || "Harness default"}
-            spellCheck={false}
             onChange={(e) => onChange({ ...value, model: e.target.value })}
           />
         </Labelled>

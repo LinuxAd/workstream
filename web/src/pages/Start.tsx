@@ -2,10 +2,11 @@ import { Play } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Flow } from "../components/Flow";
+import { ModelInput } from "../components/ModelInput";
 import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
 import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
 import { slug, tilde } from "../lib/format";
-import { commandUsesModel, enforces, harnessLabel, harnessNames, modelHelp } from "../lib/harness";
+import { commandUsesModel, enforces, harnessLabel, harnessNames, modelChoices, modelHelp } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 interface Repo {
@@ -180,7 +181,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
               </select>
             </Labelled>
             <Labelled label="Model" help={`${modelHelp(settings.config, harness || usual, (!harness || harness === usual) ? w.defaults.model : undefined)} Steps with their own model keep it.`}>
-              <input aria-label="Run model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={(!harness || harness === usual) && w.defaults.model ? w.defaults.model : "Harness default"} spellCheck={false} />
+              <ModelInput choices={modelChoices(settings.config, harness || usual)} aria-label="Run model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={(!harness || harness === usual) && w.defaults.model ? w.defaults.model : "Harness default"} />
             </Labelled>
           </div>
         )}
@@ -200,7 +201,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
             </select>
           </Labelled>
           {launchUsesModel && <Labelled label="Override model" help={modelHelp(settings.config, selectedLaunchHarness) + (!launchHarness ? " Entering a model also selects the displayed default harness." : "")}>
-            <input value={launchModel} onChange={(e) => setLaunchModel(e.target.value)} placeholder="Use harness default" spellCheck={false} />
+            <ModelInput choices={modelChoices(settings.config, selectedLaunchHarness)} value={launchModel} onChange={(e) => setLaunchModel(e.target.value)} placeholder="Use harness default" />
           </Labelled>}
         </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}

@@ -4,12 +4,13 @@ import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-rou
 import { DraftAgentFields } from "../components/DraftAgentFields";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
+import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
 import { type AgentChoice, categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
-import { harnessLabel, harnessNames } from "../lib/harness";
+import { harnessLabel, harnessNames, modelChoices } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 const YamlEditor = lazy(() => import("../components/YamlEditor"));
@@ -421,13 +422,8 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
   const base = (v: string | undefined, otherwise: string) => `Default (${v || otherwise})`;
   return (
     <div className="grid">
-      <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Pi uses the models you set for the first three in Settings. Other commands need {{model}} to use it">
-        <input list="model-names" value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} spellCheck={false} onChange={(e) => set("model", e.target.value.trim())} />
-        <datalist id="model-names">
-          {["haiku", "sonnet", "opus"].map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
+      <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Pi uses the models you set for the first three in Settings, and can use an OpenRouter router. Other commands need {{model}} to use it">
+        <ModelInput choices={modelChoices(settings.config, value.harness || inherited?.harness || settings.config.default_harness)} value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} onChange={(e) => set("model", e.target.value.trim())} />
       </Labelled>
       <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Claude Code and Pi only">
         <select value={value.effort ?? ""} onChange={(e) => set("effort", e.target.value)}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "./harness";
+import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, routers, structuredActivity, takeOverCommand } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -66,7 +66,7 @@ describe("continuation harness choices", () => {
     expect(commandUsesModel(config, "claude")).toBe(true);
     expect(commandUsesModel(config, "other")).toBe(true);
     expect(commandUsesModel(config, "pi")).toBe(true);
-    expect(modelHelp(config, "pi")).toContain("openrouter/free");
+    expect(modelHelp(config, "pi")).toContain("OpenRouter router");
     expect(modelHelp(config, "pi")).toContain("set for them in Settings");
     expect(modelHelp(config, "pi")).toContain("--model");
     expect(modelHelp(config, "pi")).toContain("Pi's own default");
@@ -151,5 +151,23 @@ describe("modelSummary", () => {
   it("shortens a long list and keeps the whole one", () => {
     expect(modelSummary({ model: "openrouter/free", models: ["a", "b"] }).all).toBeUndefined();
     expect(modelSummary({ model: "openrouter/free", models: ["a", "b", "c", "d"] })).toEqual({ text: "openrouter/free → a, b +2 more", all: "a, b, c, d" });
+  });
+});
+
+describe("modelChoices", () => {
+  const values = (name: string, c = config) => modelChoices(c, name).map((m) => m.value);
+
+  it("suggests routers only for the built-in Pi", () => {
+    const shorthands = ["haiku", "sonnet", "opus"];
+    expect(values("claude")).toEqual(shorthands);
+    expect(values("other")).toEqual(shorthands);
+    expect(values("pi")).toEqual([...shorthands, ...routers.map((r) => r.value)]);
+    expect(values("pi", { ...config, harnesses: { pi: { command: ["pi", "-p"] } } })).toEqual(shorthands);
+  });
+
+  it("shows what a shorthand means on Pi", () => {
+    const label = (v: string) => modelChoices(config, "pi").find((m) => m.value === v)?.label;
+    expect(label("opus")).toBe("openrouter/x, from Settings");
+    expect(label("haiku")).toBe("Pi's default");
   });
 });

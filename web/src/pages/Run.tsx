@@ -6,11 +6,12 @@ import { Changes } from "../components/Diff";
 import { Diagnostics } from "../components/Diagnostics";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
+import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
-import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -471,7 +472,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
               </select>
             </Labelled>
             <Labelled label="Model" help={config ? modelHelp(config, selectedHarness) : "Leave blank to use the harness default."}>
-              <input aria-label="Continuation model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="Harness default" spellCheck={false} />
+              <ModelInput choices={modelChoices(config ?? {}, selectedHarness)} aria-label="Continuation model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="Harness default" />
             </Labelled>
           </div>
           <Switch checked={all} onChange={setAll} tip="Applies only to attempts started after this one. It does not edit the workflow or change attempts already running">

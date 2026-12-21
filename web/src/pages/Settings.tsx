@@ -1,9 +1,10 @@
 import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ModelInput } from "../components/ModelInput";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
 import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
 import { plural, tilde } from "../lib/format";
-import { builtInPi, harnessLabel, harnessNames } from "../lib/harness";
+import { builtInPi, harnessLabel, harnessNames, modelChoices, routers } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 import { AddSource } from "./Workflows";
 
@@ -62,11 +63,11 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
       {builtInPi(config, "pi") && (
         <>
           <h3>Models for Pi</h3>
-          <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/free for zero-cost work. Blank uses Pi's default.</p>
+          <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/auto-code@low for haiku. Blank uses Pi's default.</p>
           <div className="decision-fields">
             {["haiku", "sonnet", "opus"].map((m) => (
               <Labelled key={m} label={m}>
-                <input className="mono" value={models[m] ?? ""} onChange={(e) => setModels({ ...models, [m]: e.target.value })} spellCheck={false} placeholder="Pi's default" />
+                <ModelInput choices={routers} className="mono" value={models[m] ?? ""} onChange={(e) => setModels({ ...models, [m]: e.target.value })} placeholder="Pi's default" />
               </Labelled>
             ))}
           </div>
@@ -167,12 +168,7 @@ export function SettingsPage() {
           <input value={form.projects_dir} onChange={(e) => edit({ projects_dir: e.target.value })} spellCheck={false} />
         </Labelled>
         <Labelled label="Default model" help="For steps that do not name one. Leave empty to use the harness's own default.">
-          <input value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} list="models" spellCheck={false} />
-          <datalist id="models">
-            <option value="haiku" />
-            <option value="sonnet" />
-            <option value="opus" />
-          </datalist>
+          <ModelInput choices={modelChoices(saved, saved.default_harness)} value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} />
         </Labelled>
         <Labelled label="Agents at once" help="Extra agents wait for a free place.">
           <input type="number" min={1} max={16} value={form.max_parallel} onChange={(e) => edit({ max_parallel: Number(e.target.value) })} />

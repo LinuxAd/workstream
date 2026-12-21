@@ -75,11 +75,35 @@ export function takeOverCommand(harness: string | undefined, session: string): s
   }
 }
 
+export interface ModelChoice {
+  value: string;
+  label?: string;
+}
+
+/** OpenRouter's routers. splitTier in Go reads the cost tier after the @. */
+export const routers: ModelChoice[] = [
+  { value: "openrouter/auto-code", label: "Picks a model each turn, tuned for coding" },
+  { value: "openrouter/auto-code@low", label: "Auto Code, preferring cheaper models" },
+  { value: "openrouter/auto-code@medium", label: "Auto Code, balancing cost and capability" },
+  { value: "openrouter/auto-code@high", label: "Auto Code, preferring stronger models" },
+  { value: "openrouter/auto", label: "Picks a model each turn, for general work" },
+  { value: "openrouter/pareto-code", label: "Cheapest of the top-scoring coding models" },
+  { value: "openrouter/free", label: "A random free model. No cost, variable quality" },
+];
+
+/** Models to suggest for a harness. Only the built-in Pi is known to understand the routers. */
+export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models">>, harness: string): ModelChoice[] {
+  const shorthands = ["haiku", "sonnet", "opus"];
+  if (!builtInPi(config, harness)) return shorthands.map((value) => ({ value }));
+  const mapped = (m: string) => config.pi_models?.[m]?.trim();
+  return [...shorthands.map((value) => ({ value, label: mapped(value) ? `${mapped(value)}, from Settings` : "Pi's default" })), ...routers];
+}
+
 export function modelHelp(config: HarnessConfig, name: string, workflowModel?: string): string {
   if (!commandUsesModel(config, name)) return "This command has no {{model}} placeholder, so the model is ignored.";
   const how =
     name === "claude" ? ""
-    : builtInPi(config, name) ? "Prefer openrouter/free for zero-cost work; OpenRouter 429s are retried with increasing waits. haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
+    : builtInPi(config, name) ? "Choose an OpenRouter router to have a model picked for you, or name any Pi model. haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
     : name === "pi" && !hasModelPlaceholder(config, name) ? "Passed to Pi with --model. "
     : "Passed to the command through {{model}}. ";
   const fallback = workflowModel ? `the workflow default (${workflowModel})` : name === config.default_harness && config.default_model ? "the model default from Settings" : name === "pi" ? "Pi's own default" : "the harness default";
