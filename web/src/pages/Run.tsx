@@ -8,7 +8,7 @@ import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { type Attempt as AgentAttempt, type Change, del, filePath, get, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
+import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
 import { continuationChoice, enforces, harnessLabel, harnessNames, modelHelp, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
@@ -59,6 +59,7 @@ function RunView({ run }: { run: Run }) {
   const focus = focusOf(run);
   const selected = picked && run.steps[picked] ? picked : focus;
   const now = useClock(run.status === "running");
+  const improving = run.workflow_id === improveID;
   const live = run.status === "running" || run.status === "waiting";
   const go = (p: Record<string, string>) => setParams(p, { replace: true });
 
@@ -103,7 +104,7 @@ function RunView({ run }: { run: Run }) {
           <p>
             <StatusBadge status={run.status} />
             {run.yolo && <span {...tip("An agent makes handoff decisions and answers questions without a person")}>Yolo mode</span>}
-            <Link to={`/workflows/${run.workflow_id}`}> {run.workflow.name}</Link>
+            <Link to={improving ? "/improve" : `/workflows/${run.workflow_id}`}> {run.workflow.name}</Link>
             {run.parent_run_id && <Link to={`/runs/${run.parent_run_id}`}>From parent run</Link>}
             <span>{duration(run.created_at, run.finished_at, now)}</span>
             {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
@@ -134,7 +135,7 @@ function RunView({ run }: { run: Run }) {
                   if (await attempt(() => del(`/runs/${run.id}`), "Run deleted")) navigate("/");
                 }}
               />
-              <Button icon={RotateCcw} tip="Start a new run with the same answers, which you can change first" onClick={() => navigate(`/start/${run.workflow_id}?from=${run.id}`)}>
+              <Button icon={RotateCcw} tip="Start a new run with the same answers, which you can change first" onClick={() => (improving ? navigate("/improve", { state: run.inputs.request }) : navigate(`/start/${run.workflow_id}?from=${run.id}`))}>
                 Run again
               </Button>
             </>

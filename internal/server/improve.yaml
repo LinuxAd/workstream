@@ -1,0 +1,89 @@
+name: Improve Workstream
+description: Make a small change to Workstream itself, check it, then land it on local main and install it.
+category: programming
+
+inputs:
+  - id: request
+    label: What should change?
+    type: text
+    required: true
+
+workspace: repo
+
+steps:
+  - id: change
+    name: Make the change
+    type: agent
+    model: haiku
+    effort: low
+    permissions: auto
+    timeout_minutes: 20
+    prompt: |
+      This repo is Workstream, the app that is running you. Make this change to it:
+
+      {{inputs.request}}
+
+      Work quickly. Read AGENTS.md and only the code involved, then make the smallest change that does the
+      job, in the style of the code around it. Do not write a plan. Add or update a test where behaviour
+      changes, and update docs/SPEC.md and README.md where they cover it.
+
+      Later steps run the tests, build the app, check it in a browser, commit it and install it. This
+      replaces the "Finishing a change" section of AGENTS.md, so do not commit, push, install, or start
+      the app. Do not touch files outside this folder.
+
+      The repo is public, so put nothing private in the change or its commit message. Write the commit
+      message to .workstream/message.txt, in the style of recent commits, with no mention of AI.
+    produces: [.workstream/message.txt]
+
+  - id: check
+    name: Test, build and try it
+    type: shell
+    timeout_minutes: 30
+    run: make test build smoke
+    on_fail: { retry: change, max: 2 }
+
+  - id: land
+    name: Land and install
+    type: shell
+    timeout_minutes: 30
+    # Safe to rerun after any failure.
+    run: |
+      set -euo pipefail
+      fail() { echo "$1" >&2; exit 1; }
+      checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+      if [[ $(git -C "$checkout" symbolic-ref -q --short HEAD) != main ]]; then
+        fail "$checkout is not on main. Switch it to main, then rerun this step. Nothing was landed."
+      fi
+      tip=$(git rev-parse refs/heads/main)
+
+      # Everything this run did becomes one commit, including any commits the agent made itself.
+      git reset -q --soft "$(git merge-base HEAD "$tip")"
+      git add -A
+      if ! git diff --cached --quiet; then
+        grep -viE '^co-authored-by:|generated with .*claude' .workstream/message.txt > .workstream/commit.txt ||
+          fail "The commit message in .workstream/message.txt is empty."
+        git commit -q -F .workstream/commit.txt
+      elif [[ ! -e .workstream/landed ]]; then
+        fail "Nothing was changed, so there is nothing to land."
+      fi
+
+      # The marker outlives a failure, so a rerun cannot land a rebased change that was never checked.
+      if ! git merge-base --is-ancestor "$tip" HEAD; then
+        echo "== main has moved on. Rebasing"
+        touch .workstream/recheck
+        if ! git rebase -q "$tip"; then
+          git rebase --abort
+          fail "The change could not be rebased onto newer work on main, usually because of a conflict. Git's reason is above. Nothing was landed, and the run's branch is as it was."
+        fi
+      fi
+      if [[ -e .workstream/recheck ]]; then
+        make test build smoke
+        rm .workstream/recheck
+      fi
+
+      git -C "$checkout" merge -q --ff-only "$(git rev-parse HEAD)" ||
+        fail "main could not take the change. It is still on the run's branch. Fix the cause above, then rerun this step."
+      touch .workstream/landed
+      make install
+      git log -1 --format='== Landed on local main, not pushed: %h %s'
+      echo "== Installed. Restart Workstream to use it."

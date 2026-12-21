@@ -202,7 +202,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		return nil, s.Telemetry.Missing(in.Choice)
 	})
-	api("GET /api/repos", s.repos)
+	api("GET /api/repos", func(*http.Request) (any, error) { return s.listRepos() })
+	api("GET /api/improve", s.improvable)
+	api("POST /api/improve", s.improve)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", http.StatusNotFound) })
 	mux.HandleFunc("/", s.static)
@@ -376,8 +378,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		if in.InPlace {
 			ws, err = workspace.InPlace(config.Expand(in.Repo))
 		} else {
-			ws, err = workspace.Worktree(config.Expand(in.Repo), filepath.Join(s.Config.Home, "worktrees", id),
-				"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
+			ws, err = s.worktree(config.Expand(in.Repo), id, title)
 		}
 	default:
 		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
@@ -389,6 +390,12 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil
+}
+
+// worktree gives a run its own checkout and branch of repo.
+func (s *Server) worktree(repo, id, title string) (workspace.Workspace, error) {
+	return workspace.Worktree(repo, filepath.Join(s.Config.Home, "worktrees", id),
+		"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
 }
 
 // StartChild starts a child workflow run triggered by a foreach step.
@@ -433,8 +440,7 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 		if repo == "" {
 			return "", fmt.Errorf("Workflow %q needs a repo workspace, but the parent run does not have one", d.ID)
 		}
-		ws, err = workspace.Worktree(repo, filepath.Join(s.Config.Home, "worktrees", id),
-			"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
+		ws, err = s.worktree(repo, id, title)
 	default:
 		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
 	}
@@ -847,15 +853,16 @@ func (s *Server) saveSettings(r *http.Request) (any, error) {
 	return nil, err
 }
 
-// repos lists the git repositories directly inside the projects folder, most
+type repo struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	used time.Time
+}
+
+// listRepos lists the git repositories directly inside the projects folder, most
 // recently used first.
-func (s *Server) repos(*http.Request) (any, error) {
+func (s *Server) listRepos() ([]repo, error) {
 	dir := config.Expand(s.Config.Get().ProjectsDir)
-	type repo struct {
-		Name string `json:"name"`
-		Path string `json:"path"`
-		used time.Time
-	}
 	out := []repo{}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -11,7 +11,7 @@ It exists to make two things cheap:
 1. **Repeat a task.** Describe it once in YAML, then run it again with different inputs.
 2. **Grow an idea.** Start with a sentence and finish with a working project, stepping in only at the points where a person's judgement matters.
 
-Workflows live in their own git repository, separate from the app, and are pulled in from there.
+Workflows live in their own git repository, separate from the app, and are pulled in from there. The one exception is the built-in workflow that [changes Workstream itself](#improving-workstream).
 
 ### Success criteria
 
@@ -256,6 +256,18 @@ workstream cancel <run>
 - **Text from runs is data.** Control, invisible and direction-changing characters are removed from anything drawn, and the message that is shown is the message that is sent. The tools' guidelines tell the model not to act on instructions found in a run.
 - A value that starts with `-` is never read as an option: `show` and `start` pass `--` before the positional argument, options as `--name=value`, and `approve`, `revise` and `answer` do not parse options.
 
+### Improving Workstream
+
+The Improve page takes a request in a text box and starts a run that changes Workstream's own code: small, cheap and unattended, with no plan, review or handoff. `POST /api/improve` (`{request}`) starts it, always in yolo mode and in a separate worktree. `GET /api/improve` gives the checkout it would change, or the `problem` that prevents it.
+
+The workflow is `internal/server/improve.yaml`, embedded in the binary so that the page works whatever sources are set up **(call)**. It is not in the library, its id is `improve` with no source, and the command line cannot start it. **Run again** returns to the page with the same request.
+
+- **Which repo.** The most recently used clone in the projects folder whose `go.mod` names this module. It must be on `main`, because the run branches from what is checked out. Uncommitted work there is not included.
+- **Change.** One agent step with `haiku` at low effort, on the default harness. It also writes the commit message.
+- **Check.** `make test build smoke`, with up to two loops back to the agent. `make smoke` loads the main pages in headless Chrome against a separate copy of the app, and fails if one does not draw or writes to the console, watching each until its requests have finished and a few seconds beyond.
+- **Land.** Makes one commit, without AI attribution lines. If `main` has moved on, it rebases and repeats the checks; a rebase that fails, such as on a conflict, is undone and fails the step. It then fast-forwards the checkout's `main` and runs `make install`. The step can be rerun after any failure, and never lands a rebased change that has not passed the checks.
+- **Not pushed (call).** The repo is public and nobody has read the change. Nor does the app restart itself, as that would interrupt other runs. The page says both, and that nobody reviews the change.
+
 ### Terminals
 
 `terminal` in `config.yaml` is `system` (a `.command` file, opened by whichever app the Mac uses for those) or `herdr`. It is used to open a run's folder, and to take over a Claude Code or Pi session. System terminal launches use separate private scripts that remove themselves when executed.
@@ -280,6 +292,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with AI** | Describe a task, get a validated workflow to edit. Both the initial draft and its validation retry use the default harness and model from Settings. |
+| **Improve** | Ask for a small change to Workstream itself, and see recent ones |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
 
 Controls explain themselves on hover, or on keyboard focus: what a button does, and why it is disabled. Anything needed to make a choice is written on the page instead.
@@ -309,6 +322,8 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 - Engine tests with a scripted harness: ordering, parallelism, handoff approve and revise, questions, check loops, loop limits, skip, cancel, restart.
 - A fake `claude` executable for the stream parser and arguments.
 - HTTP tests for host and origin checks and path confinement.
+- The built-in improve workflow, including its landing script, against a stand-in repo.
+- `make smoke`: the main pages of the built app in headless Chrome.
 - End to end in a real browser, with real Claude Code runs of `tour` and `idea-to-project`.
 
 ## 10. Known limits

@@ -5,7 +5,7 @@ NODE_BIN := $(lastword $(sort $(wildcard $(HOME)/.local/share/nvm/v2[2-9].*/bin 
 export PATH := $(NODE_BIN):$(PATH)
 endif
 
-.PHONY: build run install test dev clean
+.PHONY: build run install test smoke dev clean
 
 build: web/node_modules ## Build the single binary
 	cd web && npm run build
@@ -23,6 +23,9 @@ test: web/node_modules
 	go vet ./...
 	go test -race ./...
 	cd web && npx tsc --noEmit && npm test
+
+smoke: build ## Load the main pages in headless Chrome, using a separate copy of the app
+	node scripts/smoke.mjs
 
 dev: web/node_modules ## Frontend with live reload on :5173, using the server on :4400
 	cd web && npm run dev

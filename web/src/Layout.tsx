@@ -1,4 +1,4 @@
-import { Hand, Play, Settings, Workflow } from "lucide-react";
+import { Hand, Play, Settings, Workflow, Wrench } from "lucide-react";
 import { Link, NavLink, Outlet, useMatch } from "react-router-dom";
 import { Empty } from "./components/ui";
 import { tip, Tips } from "./components/Tips";
@@ -22,6 +22,9 @@ export function Layout() {
         </NavLink>
         <NavLink to="/workflows" {...tip("Choose a workflow to run, or create and edit them")}>
           <Workflow size={16} /> Workflows
+        </NavLink>
+        <NavLink to="/improve" {...tip("Ask for a small change to Workstream itself")}>
+          <Wrench size={16} /> Improve
         </NavLink>
         <NavLink to="/settings" {...tip("Sources, harnesses, terminal, editor and notifications")}>
           <Settings size={16} /> Settings

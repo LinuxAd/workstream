@@ -388,6 +388,8 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .panel { display: flex; flex-direction: column; gap: 16px; padding: 20px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; align-items: flex-start; }
 .panel > .labelled { width: 100%; max-width: 460px; }
 .panel > .decision-fields { width: 100%; }
+.panel.improve > .labelled { max-width: none; }
+.improve textarea { min-height: 7em; }
 .panel h2 { font-size: 17px; }
 .rows { width: 100%; }
 .rows li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); min-height: 51px; }

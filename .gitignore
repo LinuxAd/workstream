@@ -3,4 +3,5 @@
 /web/dist/*
 !/web/dist/.gitkeep
 .omc/
+.workstream/
 .DS_Store

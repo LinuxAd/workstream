@@ -24,7 +24,7 @@ function Progress({ run }: { run: RunSummary }) {
   );
 }
 
-function RunRow({ run, now }: { run: RunSummary; now: number }) {
+export function RunRow({ run, now }: { run: RunSummary; now: number }) {
   const line = headline(run);
   return (
     <Link to={`/runs/${run.id}`} className={`run-row ${run.status}`}>

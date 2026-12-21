@@ -7,6 +7,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { Layout, NotFound } from "./Layout";
 import { StoreProvider } from "./lib/store";
 import { BuilderPage } from "./pages/Builder";
+import { ImprovePage } from "./pages/Improve";
 import { RunPage } from "./pages/Run";
 import { RunsPage } from "./pages/Runs";
 import { SettingsPage } from "./pages/Settings";
@@ -23,6 +24,7 @@ const router = createBrowserRouter([
       { path: "/workflows/new", element: <BuilderPage key="new" /> },
       { path: "/workflows/:source/:name", element: <BuilderPage /> },
       { path: "/start/:source/:name", element: <StartPage /> },
+      { path: "/improve", element: <ImprovePage /> },
       { path: "/settings", element: <SettingsPage /> },
       { path: "*", element: <NotFound /> },
     ],

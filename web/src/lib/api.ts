@@ -233,6 +233,9 @@ export interface Settings {
   projects_path: string;
 }
 
+/** The workflow id of runs that change Workstream itself. That workflow is built in, so it has no page in the library. */
+export const improveID = "improve";
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
