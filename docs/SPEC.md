@@ -197,6 +197,8 @@ Starts are grouped by root/child, workspace kind, step counts (0, 1, 2–3, 4+) 
 
 ### Harnesses
 
+A terminal Claude Code usage or rate limit fails the attempt even if Claude exits successfully. A limit-only result is shown as the error, leaving recorded activity available for handover. Use **Continue** on the failed step to select Pi or another configured harness, optionally for future agent attempts throughout the run. Workstream does not switch automatically.
+
 Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md`, skills and permission rules still load. There is a setting to turn hooks on.
 
 [Pi](#pi) is built in too. Anything else is a command in `config.yaml`:

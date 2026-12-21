@@ -60,7 +60,9 @@ type claudeLine struct {
 	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
 	Parent    string `json:"parent_tool_use_id"`
+	Error     string `json:"error"`
 	Message   struct {
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 
@@ -90,6 +92,7 @@ type claudeBlock struct {
 func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
 	var res Result
 	var final *claudeLine
+	var limit string
 	stderr := OutputTail{Limit: maxTextLine}
 
 	err := execOutput(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt,
@@ -108,7 +111,17 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 			switch l.Type {
 			case "assistant", "user":
 				if l.Parent == "" {
+					if l.Type == "assistant" {
+						limit = "" // Claude may recover and send another reply.
+						if l.Error == "rate_limit" {
+							limit = "Claude Code reached a rate limit"
+						}
+					}
 					for _, e := range blocks(l, req.Dir) {
+						if l.Type == "assistant" && e.Kind == KindText &&
+							(l.Error == "rate_limit" || l.Message.Model == "<synthetic>" && usageLimit(e.Text)) {
+							limit = strings.TrimSpace(e.Text)
+						}
 						emit(e)
 					}
 				}
@@ -135,8 +148,16 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		return res, err
 	case errors.Is(err, errOversizedRecord):
 		return res, err
+	case usageLimit(res.Output):
+		// Claude can exit 0 with is_error:false and a limit notice as its result.
+		// Keep the notice as the error, not as output that would hide prior activity on Continue.
+		message := res.Output
+		res.Output = ""
+		return res, errors.New(message)
 	case final != nil && final.IsError:
 		return res, errors.New(failure(final))
+	case limit != "":
+		return res, errors.New(limit)
 	case final == nil && stderr.String() != "":
 		return res, errors.New(strings.TrimSpace(stderr.String()))
 	case err != nil:
@@ -145,6 +166,21 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		return res, errors.New("Claude Code exited without giving a result")
 	}
 	return res, nil
+}
+
+// usageLimit matches Claude Code's subscription limit notices, not arbitrary
+// mentions of rate limits in an agent's answer.
+func usageLimit(text string) bool {
+	text = strings.TrimSpace(text)
+	if strings.Contains(text, "\n") {
+		return false
+	}
+	for _, prefix := range []string{"You've hit your limit", "You've hit your session limit", "You've hit your weekly limit"} {
+		if rest, ok := strings.CutPrefix(text, prefix); ok {
+			return rest == "" || strings.HasPrefix(rest, " · resets ") || strings.HasPrefix(rest, " for Claude messages.")
+		}
+	}
+	return false
 }
 
 func failure(l *claudeLine) string {

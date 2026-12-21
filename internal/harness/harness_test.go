@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,35 @@ func TestClaudeFailures(t *testing.T) {
 			_, err := Claude{Bin: script(t, c.body)}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestClaudeUsageLimit(t *testing.T) {
+	const notice = "You've hit your session limit · resets 5pm (UTC)"
+	record := func(line string) string { return "cat <<'EOF'\n" + line + "\nEOF\n" }
+	result := func(text string) string {
+		return record(`{"type":"result","subtype":"success","is_error":false,"result":` + strconv.Quote(text) + `}`)
+	}
+	assistantLimit := record(`{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"API Error: 429 Rate limit exceeded"}]}}`)
+	syntheticLimit := record(`{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":` + strconv.Quote(notice) + `}]}}`)
+	recovered := record(`{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]}}`)
+	cases := map[string]struct{ body, output, failure string }{
+		"successful result with a limit notice": {result(notice), "", notice},
+		"synthetic limit notice":                {syntheticLimit + result(""), "", notice},
+		"terminal API limit":                    {assistantLimit + result(""), "", "429 Rate limit exceeded"},
+		"recovered API limit":                   {assistantLimit + recovered + result("Done"), "Done", ""},
+		"ordinary answer about limits":          {result("You've hit your limit in this example."), "You've hit your limit in this example.", ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			res, err := Claude{Bin: script(t, c.body)}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
+			if c.failure == "" && err != nil || c.failure != "" && (err == nil || !strings.Contains(err.Error(), c.failure)) {
+				t.Errorf("err = %v, want %q", err, c.failure)
+			}
+			if res.Output != c.output {
+				t.Errorf("output = %q, want %q", res.Output, c.output)
 			}
 		})
 	}
