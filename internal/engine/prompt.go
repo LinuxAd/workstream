@@ -58,13 +58,14 @@ func (r *Run) startPrompt(def *workflow.Step) string {
 }
 
 // handover collects the results of the steps def directly follows. It looks
-// through handoffs and skipped steps to the work behind them.
+// through handoffs and skipped steps to the work behind them. Worktree setup is
+// left out: its install logs would only use up tokens.
 func (r *Run) handover(def *workflow.Step) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	var visit func(id string)
 	visit = func(id string) {
-		if seen[id] {
+		if seen[id] || id == setupStep {
 			return
 		}
 		seen[id] = true

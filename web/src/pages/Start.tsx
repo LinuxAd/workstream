@@ -150,7 +150,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
               <span className="help">
                 {inPlace
                   ? "Agents will edit the files in your working copy directly, on the branch that is checked out."
-                  : "Works in a git worktree on a new branch, starting from your last commit. Uncommitted changes are not included."}
+                  : "Works in a git worktree on a new branch, starting from your last commit. Uncommitted changes are not included. If the repo has a .worktree-setup script, it runs first."}
               </span>
             </div>
           </>

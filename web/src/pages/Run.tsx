@@ -531,12 +531,12 @@ const onSubmit = (fn: () => unknown) => (e: React.KeyboardEvent) => {
   }
 };
 
-/** The steps whose work a handoff presents, looking through handoffs and skipped steps. */
+/** The steps whose work a handoff presents, looking through handoffs and skipped steps. Worktree setup (setupStep in internal/engine/setup.go) is not work to review. */
 function behind(run: Run, def: StepDef): StepDef[] {
   const out: StepDef[] = [];
   const seen = new Set<string>();
   const visit = (id: string) => {
-    if (seen.has(id)) return;
+    if (seen.has(id) || id === "_worktree_setup") return;
     seen.add(id);
     const d = run.workflow.steps.find((s) => s.id === id)!;
     if (d.type === "handoff" || run.steps[id].status === "skipped") d.needs.forEach(visit);

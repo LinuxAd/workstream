@@ -187,7 +187,8 @@ func execOutput(ctx context.Context, dir string, env, argv []string, stdin strin
 }
 
 // cleanEnv drops the variables that mark a process as running inside Claude
-// Code, so that steps start as ordinary sessions.
+// Code, so that steps start as ordinary sessions. It also drops WORKSPACE_REPO,
+// which would name another run's repo if Workstream was itself started by a step.
 func cleanEnv() []string {
 	var out []string
 	for _, kv := range os.Environ() {
@@ -196,7 +197,8 @@ func cleanEnv() []string {
 		case "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SSE_PORT",
 			"CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
 			"CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-			"CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT", "CLAUDE_PID", "AI_AGENT":
+			"CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT", "CLAUDE_PID", "AI_AGENT",
+			"WORKSPACE_REPO":
 			continue
 		}
 		out = append(out, kv)

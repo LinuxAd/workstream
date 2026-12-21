@@ -177,11 +177,11 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	}
 	now := time.Now()
 	r := &Run{
-		ID: id, Title: title, WorkflowID: workflowID, Workflow: w, Inputs: inputs, Workspace: ws,
+		ID: id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
 		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch,
 	}
-	for _, s := range w.Steps {
+	for _, s := range r.Workflow.Steps {
 		r.Steps[s.ID] = &Step{Status: Pending, Attempts: []Attempt{}}
 	}
 	if err := os.MkdirAll(filepath.Join(e.runDir(id), "events"), 0o700); err != nil {
@@ -418,6 +418,9 @@ func (e *Engine) release() {
 
 func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func(harness.Event)) (harness.Result, error) {
 	dir, env := r.Workspace.Path, r.values().Env()
+	if r.Workspace.Repo != "" {
+		env = append(env, "WORKSPACE_REPO="+r.Workspace.Repo)
+	}
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
 		var mu sync.Mutex
 		out := harness.OutputTail{Limit: 16000}

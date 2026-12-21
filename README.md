@@ -69,6 +69,27 @@ Set `WORKSTREAM_HOME` to keep this somewhere else.
 
 On a running step, **Inspect live processes** shows the current process tree, PIDs, elapsed times and command lines. It refreshes while open and can help locate a command that has stopped making progress, including with harnesses that do not stream tool calls. A quiet-output timer is a clue, not proof of a stall. Process snapshots are not saved, and command arguments can contain private information. See the [debugging guide](docs/DEBUGGING.md) for run state, activity and telemetry.
 
+## Worktree setup
+
+A fresh worktree has no git-ignored files, so agents would spend time and tokens restoring `.env`, `node_modules` or `.venv`. Commit an executable script called `.worktree-setup` at the root of your repo and Workstream runs it as the first step of every run in a new worktree, before any agent starts. Keep the lines you need:
+
+```sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+# WORKSPACE_REPO is the repo the worktree was made from.
+if [ -f "$WORKSPACE_REPO/.env" ]; then cp "$WORKSPACE_REPO/.env" .env; fi
+npm ci
+uv sync    # recreate a .venv, do not copy it: it holds absolute paths
+```
+
+On macOS, `rm -rf node_modules && cp -Rc "$WORKSPACE_REPO/node_modules" node_modules` is a quick, space-saving alternative to `npm ci` when the lockfile has not changed.
+
+- Commit it (`chmod +x .worktree-setup` first): worktrees start from your last commit. A script that fails, or is not executable, stops the run with its log on the step.
+- Everything it creates should be git-ignored. Anything else shows up in the run's changes, and stops its worktree being deleted.
+- Parallel **for each** runs each run it at the same time, so keep heavy installs in mind.
+- It does not run when you work in place.
+
 ## Other harnesses
 
 Any program that takes a prompt and prints an answer can run agent steps. Add it in Settings, or in `config.yaml`:
@@ -176,6 +197,7 @@ The **Improve** page takes a request for a small change to this app and makes it
 - Claude Code steps use its `auto` permission mode unless a workflow says otherwise: routine work goes ahead and risky actions are blocked. Blocked actions are listed on the step. Pi blocks nothing except in `read` steps.
 - Runs on an existing repo use a separate worktree and branch by default.
 - Workflows can run shell commands. Read any that you did not write before running them.
+- A repo's `.worktree-setup` script runs with your user's rights and no permission checks, whichever workflow you start. Read it before running on a repo you do not trust, or work in place.
 
 ## Local usage telemetry
 

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Prepares a new Workstream worktree. Go keeps its caches outside the repo.
+set -euo pipefail
+make web/node_modules

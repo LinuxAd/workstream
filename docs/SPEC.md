@@ -169,6 +169,13 @@ A run is `running` if any step is running, else `waiting` if any step waits for 
 
 The Changes view compares the workspace with a snapshot taken when the run started, so work that was already uncommitted is not blamed on the run. Snapshots use a temporary index, so the user's own staging area is never touched. Workstream itself never commits to a project; workflows do that explicitly.
 
+**Worktree setup.** A new worktree has no git-ignored files, so agents would spend tokens working out how to restore `.env`, `node_modules` or `.venv`. If the commit it starts from has a `.worktree-setup` file at the repo root, the run gets a first shell step, "Set up the worktree", that runs it, and every step that would have started straight away waits for it. This covers child runs too, and does not apply to working in place.
+
+- It is an ordinary step in the run's private workflow copy, so it has a log, a time limit, Cancel, Run again and "accept as it is". If it fails, no agent starts. A file that is not executable fails the step instead of being ignored.
+- Its output is left out of the handover to agents and handoffs, and local telemetry does not count the step.
+- In worktree runs, all shell steps get `WORKSPACE_REPO`, the path of the original repo, to copy files from. It is unset in other runs, even if Workstream inherited a value.
+- Nothing is copied automatically **(call)**: that would spread secrets unasked, and a copied `.venv` breaks because it holds absolute paths.
+
 ## 6. Architecture
 
 ```

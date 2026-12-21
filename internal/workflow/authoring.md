@@ -65,6 +65,8 @@ Each has a fixed colour and a heading, shown in the order above. The category is
 | `repo` | An existing repo, by default in a separate worktree and branch |
 | `scratch` | A private folder, for research and writing |
 
+If the repo has a committed, executable `.worktree-setup` script at its root, a run in a new worktree runs it before the first step, to install dependencies or copy `.env`. Workflows do not need to do this themselves. If it fails, the run stops before any agent starts.
+
 ## Settings for every step
 
 | Setting | Meaning |
@@ -106,7 +108,7 @@ When a person continues a failed or cancelled agent (including one stopped by a 
 | `run` | Required. Runs with `bash -c`. A non-zero exit is a failure |
 | `on_fail` | Send the output back to an agent to fix: `{ retry: build, max: 3 }`. That step and everything after it runs again |
 
-`{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. Ids are upper-cased and `-` becomes `_`. A workflow is invalid if distinct declarations produce the same full environment variable name.
+`{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. `"$WORKSPACE"` is the folder the run works in. In a separate worktree, `"$WORKSPACE_REPO"` is the original repo; it is not set when working in place, or for `new` and `scratch`. Ids are upper-cased and `-` becomes `_`. A workflow is invalid if distinct declarations produce the same full environment variable name.
 
 ## Handoffs
 
