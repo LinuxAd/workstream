@@ -1,29 +1,62 @@
 package server
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/LinuxAd/workstream/internal/config"
 )
 
-func TestDraftUsesDefaultModelOnRetry(t *testing.T) {
+func TestDraftAgentChoiceOnRetry(t *testing.T) {
 	h, _ := newServer(t)
 	settings := telemetrySettings(t, h)
-	settings.DefaultHarness = "draft-test"
+	settings.DefaultHarness = "draft-default"
 	settings.DefaultModel = "economy"
-	// The first response forces validation to retry. The second is valid only
-	// if both requests used the configured model.
-	settings.Harnesses = map[string]config.Harness{"draft-test": {Command: []string{"sh", "-c", `
-if [ "$1" != economy ]; then printf 'wrong model: %s' "$1" > failed; fi
-if [ ! -e attempted ]; then touch attempted; echo invalid
-elif [ -e failed ]; then echo invalid
-else printf 'name: Draft\nsteps: [{id: ok, type: handoff}]\n'; fi`, "draft-test", "{{model}}"}}}
+	// Record the first choice and force a retry. Only the same harness and
+	// model on the second call can produce a valid workflow naming them.
+	command := func(name string) config.Harness {
+		return config.Harness{Command: []string{"sh", "-c", `
+choice="$1/$2"
+if [ ! -e attempted ]; then printf '%s' "$choice" > attempted; echo invalid
+elif [ "$(cat attempted)" != "$choice" ]; then echo invalid
+else printf 'name: %s\nsteps: [{id: ok, type: handoff}]\n' "$choice"; fi`, "draft-test", name, "{{model}}"}}
+	}
+	settings.Harnesses = map[string]config.Harness{
+		"draft-default": command("draft-default"),
+		"draft-other":   command("draft-other"),
+	}
 	testAPI(t, h, "PUT", "/api/settings", settings, 200)
-	draft := decodeAPI[struct {
-		YAML   string
-		Issues []any
-	}](t, testAPI(t, h, "POST", "/api/draft", map[string]string{"request": "Make a workflow"}, 200))
-	if len(draft.Issues) != 0 || draft.YAML != "name: Draft\nsteps: [{id: ok, type: handoff}]\n" {
-		t.Fatalf("unexpected draft: %+v", draft)
+	for _, tc := range []struct {
+		name string
+		in   map[string]string
+		want string
+	}{
+		{"omitted fields", map[string]string{}, "draft-default/economy"},
+		{"model only", map[string]string{"model": "fast"}, "draft-default/fast"},
+		{"explicit default harness", map[string]string{"harness": "draft-default"}, "draft-default/economy"},
+		{"revision with both overrides", map[string]string{
+			"current": "name: Existing\nsteps: [{id: ok, type: handoff}]\n",
+			"harness": " draft-other ", "model": " quality ",
+		}, "draft-other/quality"},
+		{"non-default harness with blank model", map[string]string{"harness": "draft-other", "model": " "}, "draft-other/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.in["request"] = "Make a workflow"
+			draft := decodeAPI[struct {
+				YAML   string
+				Issues []any
+			}](t, testAPI(t, h, "POST", "/api/draft", tc.in, 200))
+			if len(draft.Issues) != 0 || draft.YAML != "name: "+tc.want+"\nsteps: [{id: ok, type: handoff}]\n" {
+				t.Fatalf("unexpected draft: %+v", draft)
+			}
+		})
+	}
+}
+
+func TestDraftRejectsUnknownHarness(t *testing.T) {
+	h, _ := newServer(t)
+	body := testAPI(t, h, "POST", "/api/draft", map[string]string{"request": "Make a workflow", "harness": "not-configured"}, 400)
+	if !strings.Contains(string(body), "There is no harness called") || !strings.Contains(string(body), "not-configured") {
+		t.Fatalf("unexpected error: %s", body)
 	}
 }

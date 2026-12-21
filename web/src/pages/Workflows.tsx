@@ -1,8 +1,9 @@
 import { CloudUpload, FolderGit2, GitBranch, Pencil, Play, Plus, RefreshCw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { DraftAgentFields } from "../components/DraftAgentFields";
 import { AutoTextarea, Button, CategoryGroups, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
-import { type Entry, get, post, type SourceStatus } from "../lib/api";
+import { type AgentChoice, type Entry, get, post, type Settings, type SourceStatus } from "../lib/api";
 import { plural, tilde } from "../lib/format";
 import { useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
@@ -38,19 +39,21 @@ export function AddSource({ onDone, onClose }: { onDone: () => void; onClose: ()
 
 function DraftDialog({ onClose }: { onClose: () => void }) {
   const [request, setRequest] = useDraft("draft-workflow");
+  const [agent, setAgent] = useState<AgentChoice>({ harness: "" });
   const [busy, setBusy] = useState(false);
+  const { data: settings, error } = useLoad(() => get<Settings>("/settings"), []);
   const { attempt } = useStore();
   const navigate = useNavigate();
   const go = () => {
     setBusy(true);
     return attempt(async () => {
-      const { yaml } = await post<{ yaml: string }>("/draft", { request });
+      const { yaml } = await post<{ yaml: string }>("/draft", { request, ...agent });
       setRequest("");
       navigate("/workflows/new", { state: { yaml } });
     }).finally(() => setBusy(false));
   };
   return (
-    <Dialog title="Draft a workflow with Claude" onClose={onClose} wide>
+    <Dialog title="Draft a workflow with AI" onClose={onClose} wide>
       <Labelled label="What do you want to be able to repeat?" help="Describe it as you would to a colleague: what goes in, what comes out, and where you want a say.">
         <AutoTextarea
           autoFocus
@@ -61,10 +64,12 @@ function DraftDialog({ onClose }: { onClose: () => void }) {
           placeholder="Every Friday I write release notes for a repo. Read the merged commits since the last tag, draft notes for users, let me edit them, then commit them to CHANGELOG.md."
         />
       </Labelled>
+      {error && <Failure>Could not load drafting settings: {error}</Failure>}
+      {settings && <DraftAgentFields settings={settings} value={agent} onChange={setAgent} disabled={busy} />}
       <footer>
         {busy && <span className="muted">This usually takes under a minute.</span>}
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" icon={Sparkles} tip="Your default harness writes it. Nothing is saved until you say so" disabled={!request.trim()} onClick={go}>
+        <Button kind="primary" icon={Sparkles} tip="Nothing is saved until you say so" disabled={busy || !settings || !request.trim()} onClick={go}>
           Draft it
         </Button>
       </footer>
@@ -162,7 +167,7 @@ export function WorkflowsPage() {
         <h1>Workflows</h1>
         {data.entries.length > 6 && <input type="search" placeholder="Search" aria-label="Search workflows" value={query} onChange={(e) => setQuery(e.target.value)} />}
         <Button icon={Sparkles} tip="Describe a task, and get a workflow to check and edit" onClick={() => setDialog("draft")}>
-          Draft with Claude
+          Draft with AI
         </Button>
         <Button kind="primary" icon={Plus} tip={data.sources.length ? "Build one yourself, starting from a single step" : "Add a source first, so there is somewhere to save it"} disabled={!data.sources.length} onClick={() => navigate("/workflows/new")}>
           New workflow
@@ -220,7 +225,7 @@ export function WorkflowsPage() {
                 </div>
               )}
             </CategoryGroups>
-            {!s.error && entries.length === 0 && <p className="muted">{q ? "Nothing matches your search." : "No workflows here yet. Create one, or draft it with Claude."}</p>}
+            {!s.error && entries.length === 0 && <p className="muted">{q ? "Nothing matches your search." : "No workflows here yet. Create one, or draft it with AI."}</p>}
           </section>
         );
       })}

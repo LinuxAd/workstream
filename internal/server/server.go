@@ -651,6 +651,8 @@ func (s *Server) draft(r *http.Request) (any, error) {
 	in, err := body[struct {
 		Request string `json:"request"`
 		Current string `json:"current"`
+		Harness string `json:"harness"`
+		Model   string `json:"model"`
 	}](r)
 	if err != nil {
 		return nil, err
@@ -663,7 +665,7 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		kind = "revise"
 	}
 	defer func() { s.Telemetry.Count("draft/" + kind + "/" + outcome) }()
-	h, err := s.Harness("")
+	h, err := s.Harness(strings.TrimSpace(in.Harness))
 	if err != nil {
 		return nil, err
 	}
@@ -678,7 +680,7 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		task = "Here is an existing workflow:\n\n```yaml\n" + in.Current + "\n```\n\nChange it as follows, leaving everything else alone, comments included:\n\n" + in.Request
 	}
 	req := harness.Request{
-		Dir: dir, Permissions: "read",
+		Dir: dir, Permissions: "read", Model: strings.TrimSpace(in.Model),
 		Prompt: "You write workflows for Workstream, an app that runs coding agents, shell commands and human handoffs as a graph of steps. This is the complete guide to the format:\n\n" +
 			workflow.Authoring + "\n\n---\n\n" + task +
 			"\n\nWrite prompts with enough detail for an agent that knows nothing else. Do not read or write any files. Reply with the complete YAML in one ```yaml block and nothing else.",

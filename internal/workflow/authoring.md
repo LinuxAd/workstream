@@ -93,6 +93,8 @@ Each has a fixed colour and a heading, shown in the order above. The category is
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
 
+The harness and model chosen in **Draft with AI** or **Change with AI** apply only to the agent writing the YAML, not to the steps that will run it. Those choices do not set the YAML `harness` or `model` fields.
+
 At launch, a person can choose a harness and model for steps that do not name their own. Blank fields preserve workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. The choices affect only the run's private workflow copy; the source YAML is unchanged. A foreach child inherits a missing harness default, and inherits a missing model default only if its effective harness matches the parent's. Pi receives any effective model, including explicit step models, with `haiku`, `sonnet` and `opus` replaced as described above.
 
 When a person continues a failed or cancelled agent (including one stopped by a Claude Code usage limit), they can override its harness and model for later attempts, or for future agent attempts throughout the run. That explicit choice takes precedence over these workflow settings. A different harness receives bounded history rather than the old conversation, and its own permission rules apply; do not assume it enforces `permissions: read`.

@@ -1,11 +1,12 @@
 import { CornerDownRight, Play, Plus, Save, Sparkles, Trash2, X } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useBlocker, useLocation, useNavigate, useParams } from "react-router-dom";
+import { DraftAgentFields } from "../components/DraftAgentFields";
 import { Flow } from "../components/Flow";
 import { Markdown } from "../components/Markdown";
 import { AutoTextarea, Button, ConfirmButton, Dialog, Failure, Labelled, PageFailure, stepIcon, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
+import { type AgentChoice, categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
 import { harnessLabel, harnessNames } from "../lib/harness";
@@ -177,7 +178,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
             />
           )}
           <Button icon={Sparkles} tip="Describe a change, and have it made for you" onClick={() => setDialog("ask")}>
-            Change with Claude
+            Change with AI
           </Button>
           <Button icon={Save} disabled={!dirty} tip={dirty ? "Save to the source folder (⌘ S)" : "There is nothing to save"} onClick={save}>
             Save
@@ -311,6 +312,7 @@ function Builder({ initial, fresh, source, name, sources, settings }: BuilderPro
       {dialog === "ask" && (
         <AskDialog
           yaml={yaml}
+          settings={settings}
           onClose={() => setDialog(null)}
           onDone={(next) => {
             restructure(next);
@@ -382,18 +384,20 @@ function SaveDialog({ sources, suggested, onSave, onClose }: { sources: SourceSt
   );
 }
 
-function AskDialog({ yaml, onDone, onClose }: { yaml: string; onDone: (yaml: string) => void; onClose: () => void }) {
+function AskDialog({ yaml, settings, onDone, onClose }: { yaml: string; settings: Settings; onDone: (yaml: string) => void; onClose: () => void }) {
   const { attempt } = useStore();
   const [request, setRequest] = useState("");
+  const [agent, setAgent] = useState<AgentChoice>({ harness: "" });
   return (
-    <Dialog title="Change this workflow with Claude" onClose={onClose} wide>
+    <Dialog title="Change this workflow with AI" onClose={onClose} wide>
       <Labelled label="What should change?">
         <AutoTextarea autoFocus rows={4} value={request} onChange={(e) => setRequest(e.target.value)} placeholder="Add a security review that runs alongside the code review, and stop for me if it finds anything serious." />
       </Labelled>
+      <DraftAgentFields settings={settings} value={agent} onChange={setAgent} />
       <footer>
         <span className="muted">You can undo the result.</span>
         <Button onClick={onClose}>Cancel</Button>
-        <Button kind="primary" icon={Sparkles} disabled={!request.trim()} onClick={() => attempt(() => post<{ yaml: string }>("/draft", { request, current: yaml }).then((r) => onDone(r.yaml)))}>
+        <Button kind="primary" icon={Sparkles} disabled={!request.trim()} onClick={() => attempt(() => post<{ yaml: string }>("/draft", { request, current: yaml, ...agent }).then((r) => onDone(r.yaml)))}>
           Make the change
         </Button>
       </footer>

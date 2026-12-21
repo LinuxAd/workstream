@@ -293,9 +293,11 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
-| **Draft with AI** | Describe a task, get a validated workflow to edit. Both the initial draft and its validation retry use the default harness and model from Settings. |
+| **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. |
 | **Improve** | Ask for a small change to Workstream itself, and see recent ones |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
+
+Drafting uses the Settings harness unless you choose another. Leaving the model blank uses the Settings model for the Settings harness, or the selected harness's own default if you switch. These choices do not change Settings or set agent fields in the workflow.
 
 Controls explain themselves on hover, or on keyboard focus: what a button does, and why it is disabled. Anything needed to make a choice is written on the page instead.
 
