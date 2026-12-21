@@ -149,9 +149,9 @@ Yolo mode can make consequential decisions without you and adds agent cost. It d
 
 ## Improve Workstream itself
 
-The **Improve** page takes a request for a small change to this app and makes it with one quick, cheap agent (`haiku` on your default harness), in yolo mode and with no plan. If the tests and a browser check pass, the change is committed to your local `main` and installed. Restart Workstream to use it.
+The **Improve** page takes a request for a small change to this app and makes it with one quick, cheap agent (`haiku` on your default harness), in yolo mode and with no plan. If the tests and a browser check pass, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.
 
-**Nobody reviews the change before it is installed**, and it is not pushed. To undo one, `git revert` it and run `make install`. It needs a clone of this repo in your projects folder, with `main` checked out, and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the last step, which you can then rerun. For bigger changes, run a normal workflow on the repo.
+**Nobody reviews the change before it is pushed and installed.** To undo one, `git revert` it, push the revert, and run `make install`. The workflow needs a clone of this repo in your projects folder, with `main` checked out and in sync with `origin/main`, permission to push to `origin/main`, and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the last step, which you can then rerun. For bigger changes, run a normal workflow on the repo.
 
 ## Safety
 

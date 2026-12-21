@@ -45,7 +45,7 @@ export function ImprovePage() {
       >
         <Labelled
           label="What should change?"
-          help={`If the tests and a browser check pass, the change is committed to main in ${data?.repo ? tilde(data.repo) : "your copy of the repo"} and installed, without anyone reviewing it. It is not pushed. Restart Workstream to use it.`}
+          help={`If the tests and a browser check pass, the change is committed to main in ${data?.repo ? tilde(data.repo) : "your copy of the repo"}, pushed to origin/main, and installed without anyone reviewing it. Restart Workstream to use it.`}
         >
           <AutoTextarea autoFocus rows={4} value={request} placeholder="Show the branch name on each run in the list" onChange={(e) => setRequest(e.target.value)} />
         </Labelled>

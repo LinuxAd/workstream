@@ -267,8 +267,8 @@ The workflow is `internal/server/improve.yaml`, embedded in the binary so that t
 - **Which repo.** The most recently used clone in the projects folder whose `go.mod` names this module. It must be on `main`, because the run branches from what is checked out. Uncommitted work there is not included.
 - **Change.** One agent step with `haiku` at low effort, on the default harness. It also writes the commit message.
 - **Check.** `make test build smoke`, with up to two loops back to the agent. `make smoke` loads the main pages in headless Chrome against a separate copy of the app, and fails if one does not draw or writes to the console, watching each until its requests have finished and a few seconds beyond.
-- **Land.** Makes one commit, without AI attribution lines. If `main` has moved on, it rebases and repeats the checks; a rebase that fails, such as on a conflict, is undone and fails the step. It then fast-forwards the checkout's `main` and runs `make install`. The step can be rerun after any failure, and never lands a rebased change that has not passed the checks.
-- **Not pushed (call).** The repo is public and nobody has read the change. Nor does the app restart itself, as that would interrupt other runs. The page says both, and that nobody reviews the change.
+- **Land.** Makes one commit, without AI attribution lines. If `main` has moved on, it rebases and repeats the checks; a rebase that fails, such as on a conflict, is undone and fails the step. Before fast-forwarding the checkout's `main`, it verifies that `origin/main` matches the run commit's parent (or the run commit itself), so it won't publish unrelated local commits. It pushes the run commit to `origin/main` without forcing, then runs `make install`. A failed push stops the step before installation; rerunning after an error resumes without re-landing or re-pushing a completed change. It never lands a rebased change that has not passed the checks.
+- **Unreviewed (call).** The page warns that nobody reviews the change before it is pushed and installed. The app does not restart itself, as that would interrupt other runs.
 
 ### Terminals
 

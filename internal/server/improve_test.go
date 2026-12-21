@@ -47,6 +47,10 @@ func fakeSelf(t *testing.T, repo string) (log string) {
 	gitIn(t, repo, "config", "user.name", "Test")
 	gitIn(t, repo, "config", "user.email", "test@example.com")
 	commitAll(t, repo, "start")
+	remote := t.TempDir()
+	gitIn(t, remote, "init", "--bare", "-q", "-b", "main")
+	gitIn(t, repo, "remote", "add", "origin", remote)
+	gitIn(t, repo, "push", "-q", "origin", "main")
 	return log
 }
 
@@ -91,6 +95,10 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 	}
 	if got := gitIn(t, repo, "log", "--format=%s"); got != "feat: tweak\nstart" {
 		t.Errorf("history of main: %q", got)
+	}
+	remote := gitIn(t, repo, "remote", "get-url", "origin")
+	if got, want := gitIn(t, remote, "rev-parse", "main"), gitIn(t, repo, "rev-parse", "main"); got != want {
+		t.Errorf("remote main = %s, want %s", got, want)
 	}
 	if got := gitIn(t, repo, "show", "--name-only", "--format=", "HEAD"); got != "app.txt" {
 		t.Errorf("committed files: %q", got)
@@ -222,13 +230,53 @@ func TestLand(t *testing.T) {
 		history(t, f, "feat: tweak, start")
 	})
 
-	t.Run("rerun after landing only installs", func(t *testing.T) {
+	t.Run("rerun after pushing only installs", func(t *testing.T) {
 		f := setup(t)
 		write(t, filepath.Join(f.tree, "app.txt"), "new\n")
 		land(t, f, "")
+		gitIn(t, f.repo, "remote", "remove", "origin")
 		land(t, f, "")
 		history(t, f, "feat: tweak, start")
 		targets(t, f, "install install")
+	})
+
+	t.Run("a rejected push can be retried without landing again", func(t *testing.T) {
+		f := setup(t)
+		remote := gitIn(t, f.repo, "remote", "get-url", "origin")
+		hook := filepath.Join(remote, "hooks", "pre-receive")
+		write(t, hook, "#!/bin/sh\nexit 1\n")
+		if err := os.Chmod(hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(f.tree, "app.txt"), "new\n")
+		land(t, f, "landed on local main but could not be pushed")
+		history(t, f, "feat: tweak, start")
+		targets(t, f, "")
+		if err := os.Remove(hook); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(f.repo, "other.txt"), "other\n")
+		commitAll(t, f.repo, "other")
+		land(t, f, "")
+		if got := gitIn(t, remote, "log", "--format=%s", "main"); got != "feat: tweak\nstart" {
+			t.Errorf("remote history: %q", got)
+		}
+		history(t, f, "other, feat: tweak, start")
+		targets(t, f, "install")
+	})
+
+	t.Run("unrelated local commits are not published", func(t *testing.T) {
+		f := setup(t)
+		write(t, filepath.Join(f.repo, "other.txt"), "other\n")
+		commitAll(t, f.repo, "other")
+		write(t, filepath.Join(f.tree, "app.txt"), "new\n")
+		land(t, f, "not directly based on origin/main")
+		history(t, f, "other, start")
+		remote := gitIn(t, f.repo, "remote", "get-url", "origin")
+		if got := gitIn(t, remote, "log", "--format=%s", "main"); got != "start" {
+			t.Errorf("remote history: %q", got)
+		}
+		targets(t, f, "test build smoke")
 	})
 
 	t.Run("main moved on, and a failed recheck is not skipped", func(t *testing.T) {
@@ -242,6 +290,7 @@ func TestLand(t *testing.T) {
 		targets(t, f, "test test")
 		gitIn(t, f.repo, "rm", "-q", "broken")
 		commitAll(t, f.repo, "fixed")
+		gitIn(t, f.repo, "push", "-q", "origin", "main")
 		land(t, f, "")
 		history(t, f, "feat: tweak, fixed, other, start")
 		targets(t, f, "test test test build smoke install")
