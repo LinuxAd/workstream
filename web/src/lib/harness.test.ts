@@ -66,6 +66,7 @@ describe("continuation harness choices", () => {
     expect(commandUsesModel(config, "claude")).toBe(true);
     expect(commandUsesModel(config, "other")).toBe(true);
     expect(commandUsesModel(config, "pi")).toBe(true);
+    expect(modelHelp(config, "pi")).toContain("openrouter/free");
     expect(modelHelp(config, "pi")).toContain("set for them in Settings");
     expect(modelHelp(config, "pi")).toContain("--model");
     expect(modelHelp(config, "pi")).toContain("Pi's own default");

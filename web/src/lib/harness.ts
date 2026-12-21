@@ -67,7 +67,7 @@ export function modelHelp(config: HarnessConfig, name: string, workflowModel?: s
   if (!commandUsesModel(config, name)) return "This command has no {{model}} placeholder, so the model is ignored.";
   const how =
     name === "claude" ? ""
-    : builtInPi(config, name) ? "haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
+    : builtInPi(config, name) ? "Prefer openrouter/free for zero-cost work; OpenRouter 429s are retried with increasing waits. haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
     : name === "pi" && !hasModelPlaceholder(config, name) ? "Passed to Pi with --model. "
     : "Passed to the command through {{model}}. ";
   const fallback = workflowModel ? `the workflow default (${workflowModel})` : name === config.default_harness && config.default_model ? "the model default from Settings" : name === "pi" ? "Pi's own default" : "the harness default";

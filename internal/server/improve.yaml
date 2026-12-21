@@ -14,7 +14,8 @@ steps:
   - id: change
     name: Make the change
     type: agent
-    model: haiku
+    harness: pi
+    model: openrouter/free
     effort: low
     permissions: auto
     timeout_minutes: 20

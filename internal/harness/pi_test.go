@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestPiArgs(t *testing.T) {
@@ -145,6 +146,49 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"te
 	res, err := Pi{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
 	if err != nil || res.Output != "ok" {
 		t.Errorf("res = %+v, err = %v", res, err)
+	}
+}
+
+func TestPiRetriesOpenRouterRateLimits(t *testing.T) {
+	dir := t.TempDir()
+	bin := script(t, `n=$(cat count 2>/dev/null || echo 0)
+n=$((n+1)); echo "$n" > count
+printf '%s\n' "$@" >> args.txt
+printf '\n---prompt---\n' >> prompts.txt
+cat >> prompts.txt
+printf '\n' >> prompts.txt
+echo '{"type":"session","id":"s'"$n"'"}'
+if [ "$n" -lt 3 ]; then
+  echo '{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"API Error: 429 rate limit exceeded","usage":{"cost":{"total":0.25}}}}'
+else
+  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"cost":{"total":0.25}}}}'
+fi`)
+	var delays []time.Duration
+	var notices []string
+	p := Pi{Bin: bin, sleep: func(_ context.Context, delay time.Duration) error {
+		delays = append(delays, delay)
+		return nil
+	}}
+	res, err := p.Run(context.Background(), Request{Dir: dir, Model: "openrouter/free", Prompt: "original"}, func(e Event) {
+		if e.Kind == KindNotice {
+			notices = append(notices, e.Text)
+		}
+	})
+	if err != nil || res.Output != "done" || res.SessionID != "s3" || res.CostUSD != 0.75 || res.Turns != 3 {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if len(delays) != 2 || delays[0] != time.Minute || delays[1] != 2*time.Minute || len(notices) != 2 {
+		t.Errorf("delays = %v, notices = %q", delays, notices)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	for _, want := range []string{"--model\nopenrouter/free", "--session\ns1", "--session\ns2"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("args lack %q:\n%s", want, args)
+		}
+	}
+	prompts, _ := os.ReadFile(filepath.Join(dir, "prompts.txt"))
+	if strings.Count(string(prompts), "Continue the original task") != 2 || strings.Count(string(prompts), "original\n") != 1 {
+		t.Errorf("prompts = %q", prompts)
 	}
 }
 

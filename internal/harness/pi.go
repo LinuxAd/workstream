@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Pi runs the Pi coding agent in JSON mode.
@@ -14,6 +15,9 @@ type Pi struct {
 	// Models maps the names workflows use, such as "opus", to Pi's
 	// provider/model form.
 	Models map[string]string
+
+	// sleep is replaceable in tests; production waits between OpenRouter retries.
+	sleep func(context.Context, time.Duration) error
 }
 
 func (p Pi) Resumes() bool { return true }
@@ -58,10 +62,42 @@ func (p Pi) model(name string) string {
 	return name
 }
 
+const maxOpenRouterRetries = 5
+
 func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
 	if strings.TrimSpace(req.Model) != "" && p.model(req.Model) == "" {
 		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("Pi has no model mapped to %q, so it uses its own default", strings.TrimSpace(req.Model))})
 	}
+	model := p.model(req.Model)
+	var total Result
+	for retries := 0; ; retries++ {
+		res, err := p.runOnce(ctx, req, emit)
+		total.CostUSD += res.CostUSD
+		total.Turns += res.Turns
+		res.CostUSD, res.Turns = total.CostUSD, total.Turns
+		if err == nil || retries == maxOpenRouterRetries || !strings.HasPrefix(model, "openrouter/") || !strings.Contains(strings.ToLower(err.Error()), "429") {
+			return res, err
+		}
+
+		delay := time.Duration(retries+1) * time.Minute
+		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("OpenRouter returned 429; retrying in %s (%d of %d retries)", delay, retries+1, maxOpenRouterRetries)})
+		if res.SessionID != "" {
+			req.SessionID, req.Fork = res.SessionID, false
+		}
+		if req.SessionID != "" {
+			req.Prompt = "Continue the original task after OpenRouter's rate limit."
+		}
+		sleep := p.sleep
+		if sleep == nil {
+			sleep = sleepContext
+		}
+		if waitErr := sleep(ctx, delay); waitErr != nil {
+			return res, waitErr
+		}
+	}
+}
+
+func (p Pi) runOnce(ctx context.Context, req Request, emit func(Event)) (Result, error) {
 	s := &piStream{dir: req.Dir, emit: emit}
 	err := execOutput(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
 	res, serr := s.result()
@@ -78,6 +114,17 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		return res, fmt.Errorf("Pi stopped unexpectedly: %w", err)
 	}
 	return res, serr
+}
+
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return nil
+	}
 }
 
 var errPiNoResult = errors.New("Pi exited without giving a result")

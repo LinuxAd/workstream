@@ -89,15 +89,16 @@ When an agent stops, **Continue** lets you choose another harness or model. If C
 
 [Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls and cost, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
 
-Workflows usually ask for `haiku`, `sonnet` or `opus`. Say in Settings which Pi model to use for each, or in `config.yaml`:
+Workflows usually ask for `haiku`, `sonnet` or `opus`. For zero-cost work, prefer Pi with `model: openrouter/free`, which lets OpenRouter choose an available free model. Say in Settings which Pi model to use for each shorthand, or in `config.yaml`:
 
 ```yaml
 pi_models:
-  haiku: openrouter/vendor/small
+  haiku: openrouter/free
   opus: openrouter/vendor/large
 ```
 
 - One of those names without a Pi model uses Pi's own default, and the step says so. Any other model, from Start, the workflow, Settings or Continue, is passed to Pi as given, and Pi fails the step if it does not know it.
+- When an OpenRouter model returns 429, Workstream waits between one and five minutes and retries it five times before failing. It resumes the session after a partial response where possible; the waits count towards the step's `timeout_minutes`.
 - `effort` sets Pi's thinking level.
 - `read` is enforced: the agent can only read and search files. It has no shell, so it cannot run `git diff`, and no MCP tools.
 - `edit` and `auto` are **not** enforced. Pi never asks before acting, so those steps can change files and run any command.
@@ -153,9 +154,9 @@ Yolo mode can make consequential decisions without you and adds agent cost. It d
 
 ## Improve Workstream itself
 
-The **Improve** page takes a request for a small change to this app and makes it with one quick, cheap agent (`haiku` on your default harness), in yolo mode and with no plan. If the tests and a browser check pass, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.
+The **Improve** page takes a request for a small change to this app and makes it with one quick agent (`openrouter/free` on Pi) at low effort, in yolo mode and with no plan. If the tests and a browser check pass, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.
 
-**Nobody reviews the change before it is pushed and installed.** To undo one, `git revert` it, push the revert, and run `make install`. The workflow needs a clone of this repo in your projects folder, with `main` checked out and in sync with `origin/main`, permission to push to `origin/main`, and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the last step, which you can then rerun. For bigger changes, run a normal workflow on the repo.
+**Nobody reviews the change before it is pushed and installed.** To undo one, `git revert` it, push the revert, and run `make install`. The workflow needs a clone of this repo in your projects folder, with `main` checked out and in sync with `origin/main`, permission to push to `origin/main`, Pi configured to use OpenRouter, and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the last step, which you can then rerun. For bigger changes, run a normal workflow on the repo.
 
 ## Safety
 

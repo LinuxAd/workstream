@@ -80,8 +80,9 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 	settings := telemetrySettings(t, h)
 	settings.ProjectsDir = projects
 	settings.DefaultHarness = "fake"
-	settings.Harnesses = map[string]config.Harness{"fake": {Command: []string{"sh", "-c",
-		`echo "$1" > app.txt; mkdir -p .workstream; echo "feat: tweak" > .workstream/message.txt; echo done`, "fake", "{{model}}"}}}
+	command := []string{"sh", "-c",
+		`echo "$1" > app.txt; mkdir -p .workstream; echo "feat: tweak" > .workstream/message.txt; echo done`, "fake", "{{model}}"}
+	settings.Harnesses = map[string]config.Harness{"fake": {Command: command}, "pi": {Command: command}}
 	testAPI(t, h, "PUT", "/api/settings", settings, 200)
 
 	const request = "Say \"hi\"; $(touch pwned) `touch pwned`\nand more"
@@ -93,6 +94,9 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 	if !run.Yolo || run.WorkflowID != improveID || run.Inputs["request"] != request || run.Workspace.Repo == "" || run.Workspace.Path != filepath.Join(home, "worktrees", started.ID) {
 		t.Errorf("unexpected run: %+v", run)
 	}
+	if a := run.Steps["change"].Attempts[0]; a.Harness != "pi" || a.Model != "openrouter/free" {
+		t.Errorf("change agent = %s/%s, want pi/openrouter/free", a.Harness, a.Model)
+	}
 	if got := gitIn(t, repo, "log", "--format=%s"); got != "feat: tweak\nstart" {
 		t.Errorf("history of main: %q", got)
 	}
@@ -103,8 +107,8 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 	if got := gitIn(t, repo, "show", "--name-only", "--format=", "HEAD"); got != "app.txt" {
 		t.Errorf("committed files: %q", got)
 	}
-	if b, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(b) != "haiku\n" {
-		t.Errorf("app.txt = %q, want the cheap model's name", b)
+	if b, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(b) != "openrouter/free\n" {
+		t.Errorf("app.txt = %q, want the free router's name", b)
 	}
 	if got := readLog(t, log); got != "test build smoke install" {
 		t.Errorf("make targets: %s", got)

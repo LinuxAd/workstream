@@ -62,7 +62,7 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
       {builtInPi(config, "pi") && (
         <>
           <h3>Models for Pi</h3>
-          <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/vendor/model. Blank uses Pi's default.</p>
+          <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/free for zero-cost work. Blank uses Pi's default.</p>
           <div className="decision-fields">
             {["haiku", "sonnet", "opus"].map((m) => (
               <Labelled key={m} label={m}>

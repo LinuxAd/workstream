@@ -84,7 +84,7 @@ Each has a fixed colour and a heading, shown in the order above. The category is
 | `session` | Continue a copy of an earlier agent step's conversation when the selected harness owns its latest session; otherwise receive its output as context |
 | `verdict: true` | The agent judges the work and ends with PASS or FAIL |
 | `on_fail` | With a verdict: `{ retry: <earlier agent step>, max: 3 }` |
-| `model` | `haiku`, `sonnet`, `opus`, or a full model name. On Pi, the first three use the Pi models set in Settings, or else Pi's default. Command harnesses receive it only where their command contains `{{model}}` |
+| `model` | `haiku`, `sonnet`, `opus`, or a full model name. On Pi, prefer `openrouter/free` for zero-cost work; OpenRouter 429s are retried with increasing waits. The first three shorthands use the Pi models set in Settings, or else Pi's default. Command harnesses receive the model only where their command contains `{{model}}` |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` |
 | `permissions` | `read`: look only. `edit`: change files. `auto` (default): routine work goes ahead, risky actions are blocked. `full`: no checks. Pi enforces only `read`, where the agent has no shell (so no `git diff`) and no MCP tools; other harnesses enforce nothing |
 | `harness` | `claude`, `pi`, or one defined in Settings |
