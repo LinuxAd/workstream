@@ -32,8 +32,11 @@ import (
 const usage = `Workstream runs agentic workflows with human handoffs.
 
 Usage:
-  workstream [--port 4400] [--no-open]   start the app
-  workstream validate <file>...          check workflow files
+  workstream [--port 4400] [--no-open] [--lan]   start the app
+  workstream validate <file>...                  check workflow files
+
+--lan also accepts browsers on your local network, such as your phone's, with
+a password. Use it only on a network you trust.
 
 With the app running, from a terminal:
   workstream runs [--needs-you] [--json]
