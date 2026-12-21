@@ -51,8 +51,10 @@ func (s *scripted) Run(ctx context.Context, req harness.Request, emit func(harne
 	}
 	emit(harness.Event{Kind: harness.KindText, Text: "working"})
 	out, err := s.fn(ctx, n, req)
-	return harness.Result{Output: out, SessionID: id, CostUSD: 1}, err
+	return harness.Result{Output: out, SessionID: id, CostUSD: 1, Usage: testUsage}, err
 }
+
+var testUsage = harness.Usage{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3, CacheCreationTokens: 4}
 
 type fixture struct {
 	t       *testing.T
@@ -163,6 +165,29 @@ func TestRunSummaryCategory(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), `"category"`) {
 		t.Errorf("empty category was serialised: %s", encoded)
+	}
+}
+
+func TestAttemptRecordsTokens(t *testing.T) {
+	f := start(t, `
+steps:
+  - {id: work, type: agent, prompt: Work}
+  - {id: check, type: shell, needs: [work], run: "true"}
+`, echo)
+	f.wait(Succeeded)
+	b, err := f.e.Get("r")
+	f.must(err)
+	var r struct {
+		Steps map[string]struct{ Attempts []map[string]any }
+	}
+	f.must(json.Unmarshal(b, &r))
+	for key, want := range map[string]float64{"input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3, "cache_creation_tokens": 4} {
+		if got := r.Steps["work"].Attempts[0][key]; got != want {
+			t.Errorf("agent %s = %v, want %v", key, got, want)
+		}
+		if got, ok := r.Steps["check"].Attempts[0][key]; ok {
+			t.Errorf("shell step has %s = %v", key, got)
+		}
 	}
 }
 

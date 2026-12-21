@@ -29,7 +29,7 @@ echo '{"type":"assistant","session_id":"s1","message":{"model":"claude-opus-4-6"
 echo '{"type":"user","session_id":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":false}]}}'
 echo '{"type":"assistant","session_id":"s1","message":{"model":"<synthetic>","content":[]}}'
 echo '{"type":"assistant","parent_tool_use_id":"t9","session_id":"s1","message":{"model":"claude-haiku-4-5","content":[{"type":"text","text":"subagent noise"}]}}'
-echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"result":"Done","total_cost_usd":0.5,"num_turns":3,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}]}'`)
+echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"result":"Done","total_cost_usd":0.5,"num_turns":3,"usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4},"modelUsage":{"a":{"inputTokens":10,"outputTokens":20,"cacheReadInputTokens":30,"cacheCreationInputTokens":40},"b":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}},"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}]}'`)
 	// macOS temp directories are symlinks, and $PWD is resolved.
 	dir, _ = filepath.EvalSymlinks(dir)
 	var events []Event
@@ -39,6 +39,9 @@ echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"r
 	}
 	if res.Output != "Done" || res.SessionID != "s1" || res.CostUSD != 0.5 || res.Turns != 3 || len(res.Denials) != 1 || res.Denials[0] != "Bash rm -rf /" {
 		t.Errorf("result = %+v", res)
+	}
+	if want := (Usage{InputTokens: 11, OutputTokens: 22, CacheReadTokens: 33, CacheCreationTokens: 44}); res.Usage != want {
+		t.Errorf("usage = %+v, want every model's added up: %+v", res.Usage, want)
 	}
 	var kinds []string
 	for _, e := range events {
@@ -61,6 +64,14 @@ echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"r
 	}
 	if p, _ := os.ReadFile(filepath.Join(dir, "prompt.txt")); string(p) != "do it" {
 		t.Errorf("prompt = %q", p)
+	}
+}
+
+func TestClaudeWithoutModelUsage(t *testing.T) {
+	bin := script(t, `echo '{"type":"result","subtype":"success","result":"Done","total_cost_usd":0.5,"usage":{"input_tokens":1}}'`)
+	res, err := Claude{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
+	if err != nil || res.Output != "Done" || res.CostUSD != 0.5 || res.Usage != (Usage{}) {
+		t.Errorf("result = %+v, %v", res, err)
 	}
 }
 

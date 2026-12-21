@@ -56,10 +56,10 @@ func TestPiStream(t *testing.T) {
 echo '{"type":"session","version":3,"id":"s1","cwd":"x"}'
 echo '{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"do it"}]}}'
 echo '{"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Hel"}]}}'
-echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret"},{"type":"text","text":"Hello"},{"type":"toolCall","id":"c1","name":"write","arguments":{"path":"'$PWD'/a/b.txt","content":"hi"}}],"usage":{"cost":{"total":0.2}},"stopReason":"toolUse"}}'
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret"},{"type":"text","text":"Hello"},{"type":"toolCall","id":"c1","name":"write","arguments":{"path":"'$PWD'/a/b.txt","content":"hi"}}],"usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"cost":{"total":0.2}},"stopReason":"toolUse"}}'
 echo '{"type":"tool_execution_end","toolCallId":"c1","toolName":"write","result":{"content":[{"type":"text","text":"ok"}]},"isError":false}'
 echo '{"type":"message_end","message":{"role":"toolResult","toolCallId":"c1","toolName":"write","content":[{"type":"text","text":"Wrote it"}],"isError":false}}'
-echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"more secret"},{"type":"text","text":"Done"}],"usage":{"cost":{"total":0.3}},"stopReason":"stop"}}'`)
+echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"more secret"},{"type":"text","text":"Done"}],"usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40,"cost":{"total":0.3}},"stopReason":"stop"}}'`)
 	// macOS temp directories are symlinks, and $PWD is resolved.
 	dir, _ = filepath.EvalSymlinks(dir)
 	var events []Event
@@ -69,6 +69,9 @@ echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"th
 	}
 	if res.Output != "Done" || res.SessionID != "s1" || res.CostUSD != 0.5 || res.Turns != 2 {
 		t.Errorf("result = %+v", res)
+	}
+	if want := (Usage{InputTokens: 11, OutputTokens: 22, CacheReadTokens: 33, CacheCreationTokens: 44}); res.Usage != want {
+		t.Errorf("usage = %+v, want every message's added up: %+v", res.Usage, want)
 	}
 	var kinds []string
 	for _, e := range events {
@@ -159,9 +162,9 @@ cat >> prompts.txt
 printf '\n' >> prompts.txt
 echo '{"type":"session","id":"s'"$n"'"}'
 if [ "$n" -lt 3 ]; then
-  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/one","content":[],"stopReason":"error","errorMessage":"API Error: 429 rate limit exceeded","usage":{"cost":{"total":0.25}}}}'
+  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/one","content":[],"stopReason":"error","errorMessage":"API Error: 429 rate limit exceeded","usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"cost":{"total":0.25}}}}'
 else
-  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/two","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"cost":{"total":0.25}}}}'
+  echo '{"type":"message_end","message":{"role":"assistant","model":"openrouter/free","responseModel":"m/two","content":[{"type":"text","text":"done"}],"stopReason":"stop","usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"cost":{"total":0.25}}}}'
 fi`)
 	var delays []time.Duration
 	var notices, models []string
@@ -182,6 +185,9 @@ fi`)
 	}
 	if err != nil || res.Output != "done" || res.SessionID != "s3" || res.CostUSD != 0.75 || res.Turns != 3 {
 		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if want := (Usage{InputTokens: 3, OutputTokens: 6, CacheReadTokens: 9, CacheCreationTokens: 12}); res.Usage != want {
+		t.Errorf("usage = %+v, want %+v across retries", res.Usage, want)
 	}
 	if len(delays) != 2 || delays[0] != time.Minute || delays[1] != 2*time.Minute || len(notices) != 2 {
 		t.Errorf("delays = %v, notices = %q", delays, notices)

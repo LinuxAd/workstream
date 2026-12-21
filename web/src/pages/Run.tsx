@@ -10,7 +10,7 @@ import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
-import { duration, money, plural, stripAnsi, tilde } from "../lib/format";
+import { duration, money, plural, stripAnsi, tilde, tokens } from "../lib/format";
 import { continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
@@ -302,6 +302,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
   }
 
   const agent = def.type === "agent";
+  const used = tokens(attempt);
   const shown = tab ?? (running || !agent || !attempt.output ? "activity" : "result");
   const models = modelSummary(attempt);
   return (
@@ -312,6 +313,12 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           {duration(attempt.started_at, attempt.finished_at, now)}
           {agent && ` · ${attempt.harness ? harnessLabel(attempt.harness) : "legacy harness"}${attempt.harness ? ` · ${models.text}` : ""}`}
           {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
+          {used && (
+            <>
+              {" · "}
+              <span {...tip(used.help)}>{used.total}</span>
+            </>
+          )}
           {attempt.cost_usd ? ` · ${money(attempt.cost_usd)}` : ""}
         </span>
         {count > 1 && (

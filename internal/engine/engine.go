@@ -818,6 +818,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 	s := r.Steps[def.ID]
 	a := &s.Attempts[n]
 	a.Output, a.CostUSD, a.Turns, a.Denials = res.Output, res.CostUSD, res.Turns, res.Denials
+	a.Usage = res.Usage
 	if res.SessionID != "" {
 		a.SessionID = res.SessionID
 	}

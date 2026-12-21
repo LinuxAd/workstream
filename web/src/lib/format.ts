@@ -1,3 +1,5 @@
+import type { Attempt } from "./api";
+
 export function duration(from: string, to?: string, now = Date.now()): string {
   const s = Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
   if (s < 60) return `${s}s`;
@@ -16,6 +18,20 @@ export function ago(at: string, now = Date.now()): string {
 }
 
 export const money = (usd: number) => (usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`);
+
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** An attempt's token total, and the breakdown that explains its cost. Undefined when none were recorded. */
+export function tokens(a: Attempt): { total: string; help: string } | undefined {
+  const [input, output, read, written] = [a.input_tokens ?? 0, a.output_tokens ?? 0, a.cache_read_tokens ?? 0, a.cache_creation_tokens ?? 0];
+  const total = input + output + read + written;
+  if (!total) return undefined;
+  const n = (v: number) => v.toLocaleString("en");
+  const help = `Input ${n(input)} · output ${n(output)} · cache read ${n(read)} · cache creation ${n(written)}. Cache reads cost much less than other tokens.`;
+  // Its cost has the same scope: see "Tokens and cost" in docs/SPEC.md.
+  const resumed = a.harness === "claude" ? " If this attempt continued a session, its tokens and cost can include earlier attempts." : "";
+  return { total: `${compact.format(total)} tokens`, help: help + resumed };
+}
 
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 

@@ -77,6 +77,14 @@ type claudeLine struct {
 		Tool  string          `json:"tool_name"`
 		Input json.RawMessage `json:"tool_input"`
 	} `json:"permission_denials"`
+	// By model. Unlike the line's "usage", this covers the same work as the
+	// cost, including subagents.
+	ModelUsage map[string]struct {
+		Input         int `json:"inputTokens"`
+		Output        int `json:"outputTokens"`
+		CacheRead     int `json:"cacheReadInputTokens"`
+		CacheCreation int `json:"cacheCreationInputTokens"`
+	} `json:"modelUsage"`
 }
 
 type claudeBlock struct {
@@ -145,6 +153,12 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		res.Output = strings.TrimSpace(final.Result)
 		res.CostUSD = final.Cost
 		res.Turns = final.NumTurns
+		for _, u := range final.ModelUsage {
+			res.InputTokens += u.Input
+			res.OutputTokens += u.Output
+			res.CacheReadTokens += u.CacheRead
+			res.CacheCreationTokens += u.CacheCreation
+		}
 		for _, d := range final.Denials {
 			res.Denials = append(res.Denials, strings.TrimSpace(d.Tool+" "+summarise(d.Tool, d.Input, req.Dir)))
 		}

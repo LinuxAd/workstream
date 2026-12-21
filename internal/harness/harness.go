@@ -62,6 +62,23 @@ type Result struct {
 	CostUSD   float64
 	Turns     int
 	Denials   []string
+	Usage
+}
+
+// Usage counts the tokens behind a cost. Input excludes the cached tokens,
+// which are counted, and priced, separately.
+type Usage struct {
+	InputTokens         int `json:"input_tokens,omitempty"`
+	OutputTokens        int `json:"output_tokens,omitempty"`
+	CacheReadTokens     int `json:"cache_read_tokens,omitempty"`
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+}
+
+func (u *Usage) add(v Usage) {
+	u.InputTokens += v.InputTokens
+	u.OutputTokens += v.OutputTokens
+	u.CacheReadTokens += v.CacheReadTokens
+	u.CacheCreationTokens += v.CacheCreationTokens
 }
 
 type Harness interface {

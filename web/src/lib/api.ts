@@ -112,6 +112,10 @@ export interface Attempt {
   session_id?: string;
   cost_usd?: number;
   turns?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_creation_tokens?: number;
   denials?: string[];
   started_at: string;
   finished_at?: string;

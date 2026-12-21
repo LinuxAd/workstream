@@ -146,6 +146,7 @@ func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key string,
 	s := r.Steps[def.ID]
 	a := &s.Attempts[n]
 	a.Output, a.CostUSD, a.Turns, a.Denials = res.Output, res.CostUSD, res.Turns, res.Denials
+	a.Usage = res.Usage
 	if a.FinishedAt != nil { // cancelled or reset while the agent was running
 		e.save(r)
 		return

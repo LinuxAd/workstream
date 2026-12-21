@@ -30,6 +30,9 @@ steps:
 	if !r.Yolo || r.Steps["review"].Fields["colour"] != "blue" || r.Steps["review"].DecidedBy != "agent" {
 		t.Fatalf("unexpected run: %+v", r)
 	}
+	if got := r.Steps["review"].current().Usage; got != testUsage {
+		t.Errorf("decision usage = %+v", got)
+	}
 }
 
 func TestYoloQuestion(t *testing.T) {

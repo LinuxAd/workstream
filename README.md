@@ -100,7 +100,9 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
-Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls, costs and the models that answered (even after the step or run finishes), and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
+Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls, tokens, costs and the models that answered (even after the step or run finishes), and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
+
+To see why a step was expensive or cheap, point at the token count in its header: it splits into input, output, cache read and cache creation tokens. `workstream show <run> --json` has the same numbers. When a Claude Code step continues a session, its tokens and cost can include earlier attempts.
 
 For workflows with a **for-each** step, Start also offers an optional harness and model override for the run and all its descendants, including steps that pin their own settings. Leave both blank to keep workflow choices. Entering a model alone selects the displayed default harness. An empty model uses the chosen harness's default; command harnesses only receive models through `{{model}}` and may not enforce child permission settings. Starting again from a run restores its launch selection.
 
@@ -108,7 +110,7 @@ When an agent stops, **Continue** lets you choose another harness or model. If C
 
 ### Pi
 
-[Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls, cost and the models that answered, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
+[Pi](https://github.com/earendil-works/pi) is built in, like Claude Code. Log in to a provider and pick a default model in Pi first, then use `harness: pi`, make it the default, or choose it when you start a run. Steps show tool calls, tokens, cost and the models that answered, and **Continue**, **Request changes** and `session:` carry on the same Pi conversation.
 
 Workflows usually ask for `haiku`, `sonnet` or `opus`. Say in Settings which Pi model to use for each, or in `config.yaml`:
 

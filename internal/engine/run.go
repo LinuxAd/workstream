@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LinuxAd/workstream/internal/harness"
 	"github.com/LinuxAd/workstream/internal/workflow"
 	"github.com/LinuxAd/workstream/internal/workspace"
 )
@@ -113,6 +114,7 @@ type Attempt struct {
 	Denials    []string   `json:"denials,omitempty"`
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	harness.Usage
 }
 
 func (s *Step) current() *Attempt {

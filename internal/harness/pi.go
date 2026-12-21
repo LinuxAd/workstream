@@ -93,7 +93,8 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		res, err := p.runOnce(ctx, req, &models, emit)
 		total.CostUSD += res.CostUSD
 		total.Turns += res.Turns
-		res.CostUSD, res.Turns = total.CostUSD, total.Turns
+		total.Usage.add(res.Usage)
+		res.CostUSD, res.Turns, res.Usage = total.CostUSD, total.Turns, total.Usage
 		if err == nil || retries == maxOpenRouterRetries || !strings.HasPrefix(model, "openrouter/") || !strings.Contains(strings.ToLower(err.Error()), "429") {
 			return res, err
 		}
@@ -166,7 +167,11 @@ type piLine struct {
 		StopReason    string          `json:"stopReason"`
 		ErrorMessage  string          `json:"errorMessage"`
 		Usage         struct {
-			Cost struct {
+			Input      int `json:"input"`
+			Output     int `json:"output"`
+			CacheRead  int `json:"cacheRead"`
+			CacheWrite int `json:"cacheWrite"`
+			Cost       struct {
 				Total float64 `json:"total"`
 			} `json:"cost"`
 		} `json:"usage"`
@@ -192,6 +197,7 @@ type piStream struct {
 	sessionID string   // set once announced
 	models    []string // reported so far, including by earlier tries
 	cost      float64
+	usage     Usage
 	turns     int
 	last      *piLine // the last assistant message
 	lastText  string
@@ -242,7 +248,9 @@ func (s *piStream) assistant(l piLine) {
 		s.models = append(s.models, model)
 		s.emit(Event{Kind: KindModel, Text: model})
 	}
-	s.cost += l.Message.Usage.Cost.Total
+	u := l.Message.Usage
+	s.cost += u.Cost.Total
+	s.usage.add(Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheCreationTokens: u.CacheWrite})
 	s.turns++
 	s.last = &l
 	s.lastText = ""
@@ -272,7 +280,7 @@ func (s *piStream) assistant(l piLine) {
 // only the last assistant message says whether the step failed: an error can be
 // followed by an automatic retry.
 func (s *piStream) result() (Result, error) {
-	res := Result{SessionID: s.sessionID, CostUSD: s.cost, Turns: s.turns, Output: s.lastText}
+	res := Result{SessionID: s.sessionID, CostUSD: s.cost, Turns: s.turns, Usage: s.usage, Output: s.lastText}
 	if s.last == nil {
 		return res, errPiNoResult
 	}
