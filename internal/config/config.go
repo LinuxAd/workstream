@@ -15,19 +15,22 @@ import (
 )
 
 type Config struct {
-	ProjectsDir    string             `yaml:"projects_dir" json:"projects_dir"`
-	Editor         string             `yaml:"editor" json:"editor"`
-	Terminal       string             `yaml:"terminal" json:"terminal"`
-	DefaultHarness string             `yaml:"default_harness" json:"default_harness"`
-	DefaultModel   string             `yaml:"default_model" json:"default_model"`
-	MaxParallel    int                `yaml:"max_parallel" json:"max_parallel"`
-	Notifications  bool               `yaml:"notifications" json:"notifications"`
-	ClaudeHooks    bool               `yaml:"claude_hooks" json:"claude_hooks"`
-	Telemetry      bool               `yaml:"telemetry" json:"telemetry"`
-	LANPassword    string             `yaml:"lan_password,omitempty" json:"-"`
-	Sources        []Source           `yaml:"sources" json:"sources"`
-	PiModels       map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
-	Harnesses      map[string]Harness `yaml:"harnesses" json:"harnesses"`
+	ProjectsDir    string `yaml:"projects_dir" json:"projects_dir"`
+	Editor         string `yaml:"editor" json:"editor"`
+	Terminal       string `yaml:"terminal" json:"terminal"`
+	DefaultHarness string `yaml:"default_harness" json:"default_harness"`
+	DefaultModel   string `yaml:"default_model" json:"default_model"`
+	// Who makes Yolo decisions. Both empty means each step's own agent.
+	DecisionHarness string             `yaml:"decision_harness,omitempty" json:"decision_harness"`
+	DecisionModel   string             `yaml:"decision_model,omitempty" json:"decision_model"`
+	MaxParallel     int                `yaml:"max_parallel" json:"max_parallel"`
+	Notifications   bool               `yaml:"notifications" json:"notifications"`
+	ClaudeHooks     bool               `yaml:"claude_hooks" json:"claude_hooks"`
+	Telemetry       bool               `yaml:"telemetry" json:"telemetry"`
+	LANPassword     string             `yaml:"lan_password,omitempty" json:"-"`
+	Sources         []Source           `yaml:"sources" json:"sources"`
+	PiModels        map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
+	Harnesses       map[string]Harness `yaml:"harnesses" json:"harnesses"`
 }
 
 const (
@@ -142,6 +145,9 @@ func (c Config) check() error {
 	}
 	if _, ok := c.Harnesses[c.DefaultHarness]; !ok && !Builtin(c.DefaultHarness) {
 		return fmt.Errorf("There is no harness called %q", c.DefaultHarness)
+	}
+	if _, ok := c.Harnesses[c.DecisionHarness]; !ok && c.DecisionHarness != "" && !Builtin(c.DecisionHarness) {
+		return fmt.Errorf("There is no harness called %q", c.DecisionHarness)
 	}
 	return nil
 }

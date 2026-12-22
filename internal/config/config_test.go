@@ -54,3 +54,16 @@ func TestPiIsBuiltIn(t *testing.T) {
 		t.Error("only claude and pi are built in")
 	}
 }
+
+func TestUnknownDecisionHarness(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(func(c *Config) error { c.DecisionHarness = "nope"; return nil }); err == nil {
+		t.Fatal("unknown decision harness was accepted")
+	}
+	if err := s.Update(func(c *Config) error { c.DecisionHarness, c.DecisionModel = "pi", "cheap"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

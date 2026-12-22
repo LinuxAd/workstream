@@ -199,9 +199,13 @@ func serve(port int, open, lan bool) error {
 		Dir:          filepath.Join(cfg.Home, "runs"),
 		Harness:      s.Harness,
 		ResolveAgent: s.ResolveAgent,
-		MaxParallel:  func() int { return cfg.Get().MaxParallel },
-		OnUpdate:     s.Hub.Publish,
-		Telemetry:    metrics,
+		DecisionAgent: func() (string, string) {
+			c := cfg.Get()
+			return c.DecisionHarness, c.DecisionModel
+		},
+		MaxParallel: func() int { return cfg.Get().MaxParallel },
+		OnUpdate:    s.Hub.Publish,
+		Telemetry:   metrics,
 		Notify: func(run engine.Summary, message string) {
 			if cfg.Get().Notifications {
 				notify(run.Title, message)

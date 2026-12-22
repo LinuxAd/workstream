@@ -8,6 +8,8 @@ const config: Config = {
   terminal: "system",
   default_harness: "claude",
   default_model: "sonnet",
+  decision_harness: "",
+  decision_model: "",
   max_parallel: 4,
   notifications: false,
   claude_hooks: false,

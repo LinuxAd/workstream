@@ -50,9 +50,12 @@ type Options struct {
 	// ResolveAgent fills in the Settings defaults and reports the effective
 	// names for attempt history. It must not start or validate the harness.
 	ResolveAgent func(harness, model string) (string, string)
-	MaxParallel  func() int
-	OnUpdate     func(Update)
-	Telemetry    *telemetry.Store
+	// DecisionAgent is the Settings choice for Yolo decisions. Nil, or both
+	// empty, means the step's own agent selection.
+	DecisionAgent func() (harness, model string)
+	MaxParallel   func() int
+	OnUpdate      func(Update)
+	Telemetry     *telemetry.Store
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -230,7 +233,7 @@ func (e *Engine) advance(r *Run) {
 			s := r.Steps[def.ID]
 			if r.Yolo && s.Status == Waiting && (def.Type == workflow.TypeHandoff || s.Question != "") {
 				changed = true
-				e.launchDecision(r, def, s)
+				e.launchDecision(r, def, s, "")
 				continue
 			}
 			if s.Status != Pending || !e.ready(r, def) {
@@ -243,7 +246,7 @@ func (e *Engine) advance(r *Run) {
 			case def.Type == workflow.TypeHandoff:
 				s.Status = Waiting
 				if r.Yolo {
-					e.launchDecision(r, def, s)
+					e.launchDecision(r, def, s, "")
 				} else {
 					asked[def.ID] = true
 				}

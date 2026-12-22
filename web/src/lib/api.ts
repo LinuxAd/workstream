@@ -227,6 +227,8 @@ export interface Config {
   terminal: "system" | "herdr";
   default_harness: string;
   default_model: string;
+  decision_harness: string;
+  decision_model: string;
   max_parallel: number;
   notifications: boolean;
   claude_hooks: boolean;

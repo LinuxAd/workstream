@@ -136,7 +136,7 @@ export function SettingsPage() {
   const saved = settings.data.config;
   const save = (c: Partial<Config>) => attempt(() => put("/settings", { ...saved, ...c }).then(settings.reload), "Saved");
   const edit = (c: Partial<Config>) => setForm({ ...form, ...c });
-  const changed = (["projects_dir", "editor", "default_model", "max_parallel"] as const).some((k) => form[k] !== saved[k]);
+  const changed = (["projects_dir", "editor", "default_model", "decision_harness", "decision_model", "max_parallel"] as const).some((k) => form[k] !== saved[k]);
 
   return (
     <div className="page">
@@ -169,6 +169,19 @@ export function SettingsPage() {
         </Labelled>
         <Labelled label="Default model" help="For steps that do not name one. Leave empty to use the harness's own default.">
           <ModelInput choices={modelChoices(saved, saved.default_harness)} value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} />
+        </Labelled>
+        <Labelled label="Yolo decision harness" help="Who decides handoffs and answers questions in Yolo mode.">
+          <select value={form.decision_harness} onChange={(e) => edit({ decision_harness: e.target.value })}>
+            <option value="">{form.decision_model ? "The default harness" : "Same as the step"}</option>
+            {harnessNames(saved).map((h) => (
+              <option key={h} value={h}>
+                {harnessLabel(h)}
+              </option>
+            ))}
+          </select>
+        </Labelled>
+        <Labelled label="Yolo decision model" help="A cheap model is usually enough. Leave both empty to use each step's own agent.">
+          <ModelInput choices={modelChoices(saved, form.decision_harness || saved.default_harness)} value={form.decision_model} onChange={(e) => edit({ decision_model: e.target.value })} />
         </Labelled>
         <Labelled label="Agents at once" help="Extra agents wait for a free place.">
           <input type="number" min={1} max={16} value={form.max_parallel} onChange={(e) => edit({ max_parallel: Number(e.target.value) })} />
