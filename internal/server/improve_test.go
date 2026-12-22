@@ -153,9 +153,8 @@ func TestImproveSendsConflictsBack(t *testing.T) {
 
 	settings := telemetrySettings(t, h)
 	settings.ProjectsDir = projects
-	settings.DefaultHarness = "fake"
 	// The first call changes a line that main then changes too. The second resolves the conflict.
-	settings.Harnesses = map[string]config.Harness{"fake": {Command: []string{"sh", "-c", `
+	settings.Harnesses = map[string]config.Harness{"pi": {Command: []string{"sh", "-c", `
 		if test -e .workstream/message.txt; then
 			git rebase main
 			echo both > app.txt
@@ -167,7 +166,7 @@ func TestImproveSendsConflictsBack(t *testing.T) {
 			echo ours > app.txt
 			cd "$1" && echo theirs > app.txt && git commit -qam other && git push -q origin main
 		fi
-		echo done`, "fake", repo}}}
+		echo done`, "pi", repo}}}
 	testAPI(t, h, "PUT", "/api/settings", settings, 200)
 
 	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", map[string]string{"request": "x"}, 200))
