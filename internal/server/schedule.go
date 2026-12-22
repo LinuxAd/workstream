@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 )
 
 const (
-	scheduleKindOnce  = "once"
-	scheduleKindDaily = "daily"
+	scheduleKindOnce = "once"
+	scheduleKindCron = "cron"
 )
 
 // Schedule persists an unattended workflow run. It always runs in yolo mode.
@@ -27,7 +28,8 @@ type Schedule struct {
 	ID        string     `json:"id"`
 	Run       runRequest `json:"run"`
 	Kind      string     `json:"kind"`
-	Time      string     `json:"time,omitempty"`
+	Cron      string     `json:"cron,omitempty"`
+	DailyTime string     `json:"time,omitempty"` // Legacy daily schedule.
 	RunAt     *time.Time `json:"run_at,omitempty"`
 	Enabled   bool       `json:"enabled"`
 	CreatedAt time.Time  `json:"created_at"`
@@ -45,7 +47,7 @@ type scheduleView struct {
 	Title     string     `json:"title,omitempty"`
 	Yolo      bool       `json:"yolo"`
 	Kind      string     `json:"kind"`
-	Time      string     `json:"time,omitempty"`
+	Cron      string     `json:"cron,omitempty"`
 	RunAt     *time.Time `json:"run_at,omitempty"`
 	Enabled   bool       `json:"enabled"`
 	NextRunAt *time.Time `json:"next_run_at,omitempty"`
@@ -62,7 +64,7 @@ func (sc Schedule) view() scheduleView {
 		Title:     sc.Run.Title,
 		Yolo:      true,
 		Kind:      sc.Kind,
-		Time:      sc.Time,
+		Cron:      sc.Cron,
 		RunAt:     sc.RunAt,
 		Enabled:   sc.Enabled,
 		NextRunAt: sc.NextRunAt,
@@ -76,7 +78,7 @@ type scheduleRequest struct {
 	runRequest
 	Yolo  *bool      `json:"yolo"`
 	Kind  string     `json:"kind"`
-	Time  string     `json:"time"`
+	Cron  string     `json:"cron"`
 	RunAt *time.Time `json:"run_at"`
 }
 
@@ -152,16 +154,19 @@ func (s *Server) createSchedule(r *http.Request) (any, error) {
 		sc.RunAt = &at
 		next := at
 		sc.NextRunAt = &next
-	case scheduleKindDaily:
-		hh, mm, norm, err := parseClockTime(in.Time)
+	case scheduleKindCron:
+		spec, norm, err := parseCron(in.Cron)
 		if err != nil {
 			return nil, err
 		}
-		sc.Time = norm
-		next := nextDaily(hh, mm, now)
+		next, err := spec.next(now)
+		if err != nil {
+			return nil, err
+		}
+		sc.Cron = norm
 		sc.NextRunAt = &next
 	default:
-		return nil, errors.New("Schedule kind must be once or daily")
+		return nil, errors.New("Schedule kind must be once or cron")
 	}
 
 	s.schedulesMu.Lock()
@@ -227,15 +232,20 @@ func (s *Server) runDueSchedules(now time.Time) {
 			sc.NextRunAt = nil
 			continue
 		}
-		hh, mm, _, err := parseClockTime(sc.Time)
+		spec, _, err := parseCron(sc.Cron)
+		if err == nil {
+			var next time.Time
+			next, err = spec.next(now)
+			if err == nil {
+				sc.NextRunAt = &next
+			}
+		}
 		if err != nil {
 			sc.Enabled = false
 			sc.NextRunAt = nil
 			sc.LastError = err.Error()
 			continue
 		}
-		next := nextDaily(hh, mm, now)
-		sc.NextRunAt = &next
 	}
 	if changed {
 		if err := s.saveSchedulesLocked(list); err != nil {
@@ -286,7 +296,15 @@ func (s *Server) loadSchedulesLocked() ([]Schedule, error) {
 		list = []Schedule{}
 	}
 	for i := range list {
-		list[i].Run.Yolo = true
+		sc := &list[i]
+		sc.Run.Yolo = true
+		if sc.Kind == "daily" {
+			if clock, err := time.Parse("15:04", sc.DailyTime); err == nil {
+				sc.Kind = scheduleKindCron
+				sc.Cron = fmt.Sprintf("%d %d * * *", clock.Minute(), clock.Hour())
+				sc.DailyTime = ""
+			}
+		}
 	}
 	return list, nil
 }
@@ -326,25 +344,157 @@ func (s *Server) saveSchedulesLocked(list []Schedule) error {
 	return nil
 }
 
-func parseClockTime(s string) (int, int, string, error) {
-	s = strings.TrimSpace(s)
-	if len(s) != 5 {
-		return 0, 0, "", errors.New("Choose a time in HH:MM format")
-	}
-	t, err := time.Parse("15:04", s)
-	if err != nil {
-		return 0, 0, "", errors.New("Choose a time in HH:MM format")
-	}
-	return t.Hour(), t.Minute(), s, nil
+type cronSpec struct {
+	minutes [60]bool
+	hours   [24]bool
+	dom     [32]bool
+	months  [13]bool
+	dow     [7]bool
+	domWild bool
+	dowWild bool
 }
 
-func nextDaily(hh, mm int, after time.Time) time.Time {
-	y, m, d := after.Date()
-	cand := time.Date(y, m, d, hh, mm, 0, 0, after.Location())
-	if !cand.After(after) {
-		cand = time.Date(y, m, d+1, hh, mm, 0, 0, after.Location())
+func parseCron(raw string) (cronSpec, string, error) {
+	fields := strings.Fields(raw)
+	if len(fields) != 5 {
+		return cronSpec{}, "", errors.New("Enter a 5-field cron expression: minute hour day month weekday")
 	}
-	return cand
+	var spec cronSpec
+	if err := parseCronField(fields[0], 0, 59, false, spec.minutes[:]); err != nil {
+		return cronSpec{}, "", fmt.Errorf("Invalid minute field: %w", err)
+	}
+	if err := parseCronField(fields[1], 0, 23, false, spec.hours[:]); err != nil {
+		return cronSpec{}, "", fmt.Errorf("Invalid hour field: %w", err)
+	}
+	if err := parseCronField(fields[2], 1, 31, false, spec.dom[:]); err != nil {
+		return cronSpec{}, "", fmt.Errorf("Invalid day-of-month field: %w", err)
+	}
+	if err := parseCronField(fields[3], 1, 12, false, spec.months[:]); err != nil {
+		return cronSpec{}, "", fmt.Errorf("Invalid month field: %w", err)
+	}
+	if err := parseCronField(fields[4], 0, 7, true, spec.dow[:]); err != nil {
+		return cronSpec{}, "", fmt.Errorf("Invalid day-of-week field: %w", err)
+	}
+	spec.domWild = fields[2] == "*"
+	spec.dowWild = fields[4] == "*"
+	return spec, strings.Join(fields, " "), nil
+}
+
+func parseCronField(field string, minVal, maxVal int, wrapSeven bool, out []bool) error {
+	for part := range strings.SplitSeq(field, ",") {
+		if part == "" {
+			return fmt.Errorf("%q is invalid", field)
+		}
+		base, stepStr, hasStep := strings.Cut(part, "/")
+		step := 1
+		if hasStep {
+			if strings.Contains(stepStr, "/") || stepStr == "" {
+				return fmt.Errorf("%q is invalid", part)
+			}
+			var err error
+			step, err = strconv.Atoi(stepStr)
+			if err != nil || step < 1 {
+				return fmt.Errorf("step in %q must be a positive integer", part)
+			}
+		}
+		var start, end int
+		switch {
+		case base == "*":
+			start, end = minVal, maxVal
+		case strings.Contains(base, "-"):
+			a, b, ok := strings.Cut(base, "-")
+			if !ok || strings.Contains(b, "-") {
+				return fmt.Errorf("%q is invalid", part)
+			}
+			var err error
+			start, err = parseCronInt(a, minVal, maxVal)
+			if err != nil {
+				return err
+			}
+			end, err = parseCronInt(b, minVal, maxVal)
+			if err != nil {
+				return err
+			}
+			if start > end {
+				return fmt.Errorf("range %q is out of order", base)
+			}
+		default:
+			v, err := parseCronInt(base, minVal, maxVal)
+			if err != nil {
+				return err
+			}
+			start = v
+			if hasStep {
+				end = maxVal
+			} else {
+				end = v
+			}
+		}
+		for v := start; v <= end; v += step {
+			idx := v
+			if wrapSeven && idx == 7 {
+				idx = 0
+			}
+			out[idx] = true
+		}
+	}
+	return nil
+}
+
+func parseCronInt(s string, minVal, maxVal int) (int, error) {
+	v, err := strconv.Atoi(s)
+	if err != nil || v < minVal || v > maxVal {
+		return 0, fmt.Errorf("%q must be between %d and %d", s, minVal, maxVal)
+	}
+	return v, nil
+}
+
+func (c cronSpec) dayMatches(t time.Time) bool {
+	domOK := c.dom[t.Day()]
+	dowOK := c.dow[t.Weekday()]
+	if c.domWild || c.dowWild {
+		return domOK && dowOK
+	}
+	return domOK || dowOK
+}
+
+func (c cronSpec) next(after time.Time) (time.Time, error) {
+	loc := after.Location()
+	t := after.Truncate(time.Minute).Add(time.Minute).In(loc)
+	// Leap days can be eight years apart when a century is not a leap year.
+	limitYear := t.Year() + 8
+	for t.Year() <= limitYear {
+		if !c.months[t.Month()] {
+			if cand := time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc); cand.After(t) {
+				t = cand
+			} else {
+				t = t.Add(time.Minute)
+			}
+			continue
+		}
+		if !c.dayMatches(t) {
+			if cand := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc); cand.After(t) {
+				t = cand
+			} else {
+				t = t.Add(time.Minute)
+			}
+			continue
+		}
+		if !c.hours[t.Hour()] {
+			if cand := time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc); cand.After(t) {
+				t = cand
+			} else {
+				t = t.Add(time.Minute)
+			}
+			continue
+		}
+		if !c.minutes[t.Minute()] {
+			t = t.Add(time.Minute)
+			continue
+		}
+		return t, nil
+	}
+	return time.Time{}, errors.New("Cron expression never matches a valid date")
 }
 
 func sortSchedules(list []Schedule) {

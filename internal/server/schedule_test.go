@@ -31,9 +31,9 @@ func TestScheduleCreatePersistRedactsAndDelete(t *testing.T) {
 	s.scheduleClock = func() time.Time { return now }
 	h := s.Handler()
 
-	w := do(h, "POST", "/api/schedules", `{"source":"src","name":"t","title":"Morning check","inputs":{"what":"secret-input"},"repo":"/tmp/example","in_place":true,"kind":"daily","time":"09:00"}`)
+	w := do(h, "POST", "/api/schedules", `{"source":"src","name":"t","title":"Morning check","inputs":{"what":"secret-input"},"repo":"/tmp/example","in_place":true,"kind":"cron","cron":"  0  9 * * *  "}`)
 	if w.Code != http.StatusOK {
-		t.Fatalf("create daily: %d %s", w.Code, w.Body.String())
+		t.Fatalf("create cron: %d %s", w.Code, w.Body.String())
 	}
 	for _, hidden := range []string{"secret-input", "/tmp/example", `"inputs"`, `"repo"`, `"project"`, `"in_place"`, `"harness"`, `"model"`, `"launch_agent"`, `"budget_usd"`} {
 		if strings.Contains(w.Body.String(), hidden) {
@@ -45,7 +45,7 @@ func TestScheduleCreatePersistRedactsAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantNext := time.Date(2026, 5, 1, 9, 0, 0, 0, time.Local)
-	if !created.Yolo || !created.Enabled || created.Kind != "daily" || created.Time != "09:00" || created.NextRunAt == nil || !created.NextRunAt.Equal(wantNext) {
+	if !created.Yolo || !created.Enabled || created.Kind != "cron" || created.Cron != "0 9 * * *" || created.NextRunAt == nil || !created.NextRunAt.Equal(wantNext) {
 		t.Fatalf("unexpected schedule: %+v", created)
 	}
 
@@ -79,6 +79,27 @@ func TestScheduleCreatePersistRedactsAndDelete(t *testing.T) {
 	}
 }
 
+func TestScheduleLoadsLegacyDailyAsCron(t *testing.T) {
+	s, _ := newTestServer(t)
+	const stored = `[{"id":"legacy","kind":"daily","time":"09:05","enabled":true,"next_run_at":"2026-05-01T09:05:00Z"}]`
+	if err := os.WriteFile(s.schedulesPath(), []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := do(s.Handler(), "GET", "/api/schedules", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body.String())
+	}
+	var schedules []scheduleView
+	if err := json.Unmarshal(w.Body.Bytes(), &schedules); err != nil {
+		t.Fatal(err)
+	}
+	wantNext := time.Date(2026, 5, 1, 9, 5, 0, 0, time.UTC)
+	if len(schedules) != 1 || schedules[0].Kind != "cron" || schedules[0].Cron != "5 9 * * *" ||
+		!schedules[0].Enabled || schedules[0].NextRunAt == nil || !schedules[0].NextRunAt.Equal(wantNext) {
+		t.Fatalf("unexpected schedules: %s", w.Body.String())
+	}
+}
+
 func TestScheduleValidation(t *testing.T) {
 	s, _ := newTestServer(t)
 	now := time.Date(2026, 5, 1, 10, 0, 0, 0, time.Local)
@@ -89,11 +110,16 @@ func TestScheduleValidation(t *testing.T) {
 		name string
 		body string
 	}{
-		{"explicit yolo false", `{"source":"src","name":"t","inputs":{"what":"hi"},"yolo":false,"kind":"daily","time":"11:00"}`},
-		{"missing required input", `{"source":"src","name":"t","kind":"daily","time":"11:00"}`},
-		{"weekly unsupported", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"weekly","time":"11:00"}`},
+		{"explicit yolo false", `{"source":"src","name":"t","inputs":{"what":"hi"},"yolo":false,"kind":"cron","cron":"0 11 * * *"}`},
+		{"missing required input", `{"source":"src","name":"t","kind":"cron","cron":"0 11 * * *"}`},
+		{"daily unsupported", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"daily","time":"11:00"}`},
 		{"bad kind", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"hourly"}`},
-		{"bad time", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"daily","time":"9:00"}`},
+		{"empty cron", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"   "}`},
+		{"wrong cron field count", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"0 9 * *"}`},
+		{"out of range cron field", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"60 9 * * *"}`},
+		{"zero cron step", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"*/0 9 * * *"}`},
+		{"reversed cron range", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"0 9 * * 5-1"}`},
+		{"impossible cron date", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"cron","cron":"0 9 31 2 *"}`},
 		{"past once", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"once","run_at":"` + now.Add(-time.Hour).Format(time.RFC3339) + `"}`},
 		{"missing run_at", `{"source":"src","name":"t","inputs":{"what":"hi"},"kind":"once"}`},
 	}
@@ -113,12 +139,12 @@ func TestScheduleFiresYoloAndAdvances(t *testing.T) {
 	s.scheduleClock = func() time.Time { return start }
 	h := s.Handler()
 
-	w := do(h, "POST", "/api/schedules", `{"source":"src","name":"t","title":"Daily task","inputs":{"what":"daily-val"},"kind":"daily","time":"09:00"}`)
+	w := do(h, "POST", "/api/schedules", `{"source":"src","name":"t","title":"Weekday task","inputs":{"what":"cron-val"},"kind":"cron","cron":"0 9 * * 1-5"}`)
 	if w.Code != http.StatusOK {
-		t.Fatalf("create daily: %d %s", w.Code, w.Body.String())
+		t.Fatalf("create cron: %d %s", w.Code, w.Body.String())
 	}
-	var daily scheduleView
-	if err := json.Unmarshal(w.Body.Bytes(), &daily); err != nil {
+	var recurring scheduleView
+	if err := json.Unmarshal(w.Body.Bytes(), &recurring); err != nil {
 		t.Fatal(err)
 	}
 
@@ -165,13 +191,14 @@ func TestScheduleFiresYoloAndAdvances(t *testing.T) {
 		byID[sc.ID] = sc
 	}
 
-	gotDaily := byID[daily.ID]
+	gotCron := byID[recurring.ID]
+	// 2026-05-01 is Friday; firing on Sunday 2026-05-03 advances to Monday 2026-05-04 09:00.
 	wantNext := time.Date(2026, 5, 4, 9, 0, 0, 0, time.Local)
-	if !gotDaily.Enabled || gotDaily.NextRunAt == nil || !gotDaily.NextRunAt.Equal(wantNext) || gotDaily.LastError != "" {
-		t.Fatalf("daily after fire: %+v, want next %v", gotDaily, wantNext)
+	if !gotCron.Enabled || gotCron.NextRunAt == nil || !gotCron.NextRunAt.Equal(wantNext) || gotCron.LastError != "" {
+		t.Fatalf("cron after fire: %+v, want next %v", gotCron, wantNext)
 	}
-	if r := mustGetRun(t, s, gotDaily.LastRunID); !r.Yolo || r.Inputs["what"] != "daily-val" {
-		t.Fatalf("daily run mismatch: yolo=%v inputs=%v", r.Yolo, r.Inputs)
+	if r := mustGetRun(t, s, gotCron.LastRunID); !r.Yolo || r.Inputs["what"] != "cron-val" {
+		t.Fatalf("cron run mismatch: yolo=%v inputs=%v", r.Yolo, r.Inputs)
 	}
 
 	gotOnce := byID[once.ID]
@@ -213,5 +240,35 @@ func TestScheduleRecordsLaunchError(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].LastError == "" || list[0].Enabled || list[0].NextRunAt != nil {
 		t.Fatalf("expected recorded error and disabled once schedule: %+v", list)
+	}
+}
+
+func TestCronNext(t *testing.T) {
+	loc := time.UTC
+	cases := []struct {
+		expr  string
+		after time.Time
+		want  time.Time
+	}{
+		{"*/15 * * * *", time.Date(2026, 5, 1, 8, 15, 0, 0, loc), time.Date(2026, 5, 1, 8, 30, 0, 0, loc)},
+		{"5/20 * * * *", time.Date(2026, 5, 1, 8, 10, 0, 0, loc), time.Date(2026, 5, 1, 8, 25, 0, 0, loc)},
+		{"0 9 * * 7", time.Date(2026, 5, 1, 10, 0, 0, 0, loc), time.Date(2026, 5, 3, 9, 0, 0, 0, loc)},
+		{"0 9 10,20 * 1", time.Date(2026, 5, 1, 10, 0, 0, 0, loc), time.Date(2026, 5, 4, 9, 0, 0, 0, loc)},
+		{"30 6 29 2 *", time.Date(2096, 2, 29, 6, 30, 0, 0, loc), time.Date(2104, 2, 29, 6, 30, 0, 0, loc)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.expr, func(t *testing.T) {
+			spec, _, err := parseCron(tc.expr)
+			if err != nil {
+				t.Fatalf("parse %q: %v", tc.expr, err)
+			}
+			got, err := spec.next(tc.after)
+			if err != nil {
+				t.Fatalf("next %q: %v", tc.expr, err)
+			}
+			if !got.Equal(tc.want) {
+				t.Fatalf("next(%q, %v) = %v, want %v", tc.expr, tc.after, got, tc.want)
+			}
+		})
 	}
 }

@@ -48,7 +48,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [cap, setCap] = useState(String(settings.config.run_budget_usd || ""));
   const [when, setWhen] = useState("now");
   const [runAt, setRunAt] = useState("");
-  const [dailyTime, setDailyTime] = useState("");
+  const [cron, setCron] = useState("");
   const [savingSchedule, setSavingSchedule] = useState(false);
 
   const subject = inputs.map((f) => (f.type === "text" || f.type === "string" ? values[f.id] : "")).find((v) => v?.trim()) ?? "";
@@ -94,7 +94,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
 
   const scheduled = when !== "now";
   const date = new Date(runAt);
-  const timingError = when === "once" && !(date.getTime() > Date.now()) ? "Choose a future time" : when === "daily" && !dailyTime ? "Choose a time of day" : null;
+  const timingError = when === "once" && !(date.getTime() > Date.now()) ? "Choose a future time" : when === "cron" && !cron.trim() ? "Enter a cron expression" : null;
   const cannotStart = blocked ?? timingError;
 
   const start = async () => {
@@ -105,7 +105,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
         if (repo) localStorage.setItem("last-repo", repo);
         const options = { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo: scheduled || yolo, budget_usd: Number(cap) };
         if (scheduled) {
-          const timing = when === "once" ? { run_at: date.toISOString() } : { time: dailyTime };
+          const timing = when === "once" ? { run_at: date.toISOString() } : { cron: cron.trim() };
           await post("/schedules", { ...options, kind: when, ...timing });
           navigate("/");
         } else {
@@ -221,14 +221,14 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           <select value={when} onChange={(e) => setWhen(e.target.value)}>
             <option value="now">Now</option>
             <option value="once">Once, later</option>
-            <option value="daily">Daily</option>
+            <option value="cron">Cron schedule</option>
           </select>
         </Labelled>
         {when === "once" && <Labelled label="Run at" required>
           <input type="datetime-local" value={runAt} onChange={(e) => setRunAt(e.target.value)} />
         </Labelled>}
-        {when === "daily" && <Labelled label="Time of day" help="Local time on the Mac running Workstream." required>
-          <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} />
+        {when === "cron" && <Labelled label="Cron expression" help="Minute hour day month weekday, in the server's local time. Example: 0 9 * * 1-5." required>
+          <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *" spellCheck={false} />
         </Labelled>}
         <div className="labelled">
           {scheduled ? <strong>Scheduled runs always use Yolo mode.</strong> : <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>}

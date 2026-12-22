@@ -210,9 +210,9 @@ It uses `http://127.0.0.1:4400`, or `WORKSTREAM_URL`.
 
 ## Scheduled runs
 
-On a workflow's **Start** page, change **When to run** to **Once, later** or **Daily** and choose a time. Workstream saves the launch options and always starts scheduled runs in Yolo mode. Review the workflow and its shell commands before scheduling it.
+On a workflow's **Start** page, change **When to run** to **Once, later** or **Cron schedule** and enter a time or 5-field cron expression (such as `0 9 * * 1-5`). Workstream saves the launch options and always starts scheduled runs in Yolo mode. Review the workflow and its shell commands before scheduling it.
 
-Daily schedules use the Workstream server's local time. The browser can be closed, but the server has to be running to launch a run. When it comes back, it makes one launch attempt per overdue schedule, not one for every missed day. See upcoming launches, the last run or launch error, and cancel schedules on the **Runs** page.
+Cron schedules use `minute hour day month weekday` in the Workstream server's local time. Existing daily schedules keep their time and appear as cron expressions. The browser can be closed, but the server has to be running to launch a run. When it comes back, it makes one launch attempt per overdue schedule, not one for every missed occurrence. See upcoming launches, the last run or launch error, and cancel schedules on the **Runs** page.
 
 ## Yolo mode
 

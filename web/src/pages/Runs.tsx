@@ -55,8 +55,8 @@ export function RunRow({ run, now }: { run: RunSummary; now: number }) {
 type Schedule = {
   id: string;
   name: string;
-  kind: "once" | "daily";
-  time?: string;
+  kind: "once" | "cron";
+  cron?: string;
   next_run_at?: string;
   last_run_id?: string;
   last_error?: string;
@@ -78,7 +78,7 @@ function ScheduledRuns() {
         {data.map((s) => (
           <article key={s.id} className="card">
             <h3>{s.name}</h3>
-            {s.kind === "daily" && <p>Daily at {s.time}</p>}
+            {s.kind === "cron" && s.cron && <p>Cron: <code>{s.cron}</code></p>}
             {s.next_run_at && <p>Next run: {new Date(s.next_run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>}
             {s.last_error && <Failure>Could not start: {s.last_error}</Failure>}
             <footer>
