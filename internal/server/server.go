@@ -214,6 +214,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/settings", s.settings)
 	api("PUT /api/settings", s.saveSettings)
 	api("GET /api/claude/usage", s.getClaudeUsage)
+	api("POST /api/claude/usage", s.checkClaudeUsage)
 	api("GET /api/telemetry", func(*http.Request) (any, error) { return s.Telemetry.Snapshot(), nil })
 	api("DELETE /api/telemetry", func(*http.Request) (any, error) { return nil, s.Telemetry.Clear() })
 	api("POST /api/telemetry/missing", func(r *http.Request) (any, error) {
@@ -927,6 +928,36 @@ func (s *Server) getClaudeUsage(*http.Request) (any, error) {
 		"installed": err == nil,
 		"usage":     s.claudeUsageStore().Get(),
 	}, nil
+}
+
+// checkClaudeUsage asks Claude Code for a one-word reply, as it reports its
+// limits only alongside one.
+func (s *Server) checkClaudeUsage(r *http.Request) (any, error) {
+	bin, err := findClaude()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "workstream-usage")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	reported := false
+	c := harness.Claude{Bin: bin, OnRateLimit: func(u harness.ClaudeUsage) {
+		reported = true
+		s.recordClaudeUsage(u)
+	}}
+	_, err = c.Run(ctx, harness.Request{Dir: dir, Permissions: "read", Model: "haiku", Prompt: "Reply with just: ok"}, func(harness.Event) {})
+	// At the limit the request fails, but still says when the limit resets.
+	if reported {
+		return s.getClaudeUsage(r)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, errors.New("Claude Code did not report its limits. It only does so when signed in with a subscription")
 }
 
 func (s *Server) settings(*http.Request) (any, error) {

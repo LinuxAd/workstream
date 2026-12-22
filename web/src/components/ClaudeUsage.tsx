@@ -1,9 +1,9 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { get, type ClaudeLimitWindow, type ClaudeUsage, type ClaudeUsageResponse } from "../lib/api";
+import { get, post, type ClaudeLimitWindow, type ClaudeUsage, type ClaudeUsageResponse } from "../lib/api";
 import { ago } from "../lib/format";
-import { useLoad } from "../lib/store";
+import { useLoad, useStore } from "../lib/store";
 import { Button, StatusBadge } from "./ui";
 
 export interface NamedWindow {
@@ -78,8 +78,25 @@ function statusInfo(status?: string): { badge: "succeeded" | "failed"; text: str
   }
 }
 
-export function ClaudeUsagePanel() {
+const checked = "claude-usage-checked";
+
+/** The latest figures, kept in step wherever they are shown. */
+function useClaudeUsage() {
   const res = useLoad(() => get<ClaudeUsageResponse>("/claude/usage"), []);
+  const { reload } = res;
+  useEffect(() => {
+    const id = window.setInterval(reload, 60_000);
+    window.addEventListener(checked, reload);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener(checked, reload);
+    };
+  }, [reload]);
+  return res;
+}
+
+export function ClaudeUsagePanel() {
+  const res = useClaudeUsage();
   const data = res.data;
   const usage = data?.usage ?? null;
   const windows = usage ? claudeUsageWindows(usage) : [];
@@ -87,16 +104,13 @@ export function ClaudeUsagePanel() {
 
   return (
     <section className="panel claude-usage">
-      <div className="panel-head">
-        <h2>Claude Code usage &amp; limits</h2>
-        <Button kind="quiet" icon={RefreshCw} onClick={res.reload} tip="Refresh the latest usage snapshot">Refresh</Button>
-      </div>
+      <h2>Claude Code usage &amp; limits</h2>
       {res.error && <p className="minus">{res.error}</p>}
       {!res.error && data && !data.installed && (
         <p className="muted">Claude Code is not installed, or is not on the PATH.</p>
       )}
       {!res.error && data && !usage && data.installed && (
-        <p className="muted">No usage data yet. Workstream updates this automatically from Claude Code rate-limit events during runs, with no extra tokens spent.</p>
+        <p className="muted">No usage data yet. Workstream updates this automatically from Claude Code rate-limit events during runs. Use Check now at the top of the page to ask for it.</p>
       )}
       {usage && (
         <>
@@ -139,18 +153,22 @@ export function ClaudeUsagePanel() {
 
 /** A line above every page. The figures are only as fresh as the last Claude Code step. */
 export function ClaudeUsageBanner() {
-  const { data, reload } = useLoad(() => get<ClaudeUsageResponse>("/claude/usage"), []);
-  useEffect(() => {
-    const id = window.setInterval(reload, 60_000);
-    return () => window.clearInterval(id);
-  }, [reload]);
+  const { data } = useClaudeUsage();
+  const { attempt } = useStore();
+  const [busy, setBusy] = useState(false);
   if (!data?.installed) return null;
 
   const { usage } = data;
   const windows = usage ? claudeUsageWindows(usage) : [];
+  const check = async () => {
+    setBusy(true);
+    await attempt(() => post("/claude/usage"));
+    window.dispatchEvent(new Event(checked));
+    setBusy(false);
+  };
   return (
-    <Link to="/settings" className="usage-banner" aria-label="Claude Code usage and limits">
-      <strong>Claude usage</strong>
+    <div className="usage-banner" role="region" aria-label="Claude Code usage and limits">
+      <Link to="/settings">Claude usage</Link>
       {usage?.status === "rejected" && !hasReset({ utilization: 1, resets_at: usage.resets_at }) && <b className="minus">Limit reached</b>}
       {windows.map((w) => {
         const reset = hasReset(w.window);
@@ -166,7 +184,10 @@ export function ClaudeUsageBanner() {
           </span>
         );
       })}
-      <span className="muted usage-age">{usage ? `As of ${ago(usage.updated_at)}` : "Shown after the next Claude Code step"}</span>
-    </Link>
+      <span className="muted usage-age">{usage ? `As of ${ago(usage.updated_at)}` : "No figures yet"}</span>
+      <Button kind="quiet" icon={RefreshCw} disabled={busy} onClick={check} tip="Asks Claude Haiku for a one-word reply, which uses a little of your limit">
+        {busy ? "Checking" : "Check now"}
+      </Button>
+    </div>
   );
 }

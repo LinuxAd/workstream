@@ -243,7 +243,7 @@ To undo a change, `git revert` it, push the revert, and run `make install`. The 
 
 Settings can opt in to coarse local usage counts and an optional fixed-choice “What’s missing?” response. Nothing is sent anywhere automatically. Inspect, export or clear the counts in Settings; turning collection off keeps them until cleared. Workflow names, content, paths, identifiers and timestamps are not collected. The [specification](docs/SPEC.md#local-usage-telemetry) describes the counters and their limits.
 
-Separately, a banner on every page shows how much of your Claude Code limits you have used and when they reset, with more in Settings. The figures come from the last Claude Code step Workstream ran, at no extra cost, so they miss anything used elsewhere since.
+Separately, a banner on every page shows how much of your Claude Code limits you have used and when they reset, with more in Settings. The figures come from the last Claude Code step Workstream ran, at no extra cost, so they miss anything used elsewhere since. **Check now** asks Claude Haiku for a one-word reply to update them, which uses a little of your limit.
 
 ## Development
 
