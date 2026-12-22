@@ -8,12 +8,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Claude runs Claude Code in print mode.
 type Claude struct {
-	Bin   string
-	Hooks bool // run the user's Claude Code hooks inside steps
+	Bin         string
+	Hooks       bool // run the user's Claude Code hooks inside steps
+	OnRateLimit func(ClaudeUsage)
 }
 
 func (c Claude) Resumes() bool { return true }
@@ -89,6 +91,9 @@ type claudeLine struct {
 		CacheRead     int `json:"cacheReadInputTokens"`
 		CacheCreation int `json:"cacheCreationInputTokens"`
 	} `json:"modelUsage"`
+
+	// rate_limit_event
+	RateLimitInfo json.RawMessage `json:"rate_limit_info"`
 }
 
 type claudeBlock struct {
@@ -141,6 +146,12 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 							limit = strings.TrimSpace(e.Text)
 						}
 						emit(e)
+					}
+				}
+			case "rate_limit_event":
+				if c.OnRateLimit != nil {
+					if u, ok := parseClaudeRateLimit(l.RateLimitInfo, time.Now()); ok {
+						c.OnRateLimit(u)
 					}
 				}
 			case "result":

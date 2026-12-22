@@ -256,6 +256,30 @@ export interface Telemetry {
   counts: Record<string, number>;
 }
 
+export interface ClaudeLimitWindow {
+  utilization: number;
+  resets_at?: number;
+}
+
+export interface ClaudeUsage {
+  updated_at: string;
+  status?: string;
+  rate_limit_type?: string;
+  utilization?: number;
+  resets_at?: number;
+  overage_status?: string;
+  overage_resets_at?: number;
+  is_using_overage?: boolean;
+  five_hour?: ClaudeLimitWindow;
+  seven_day?: ClaudeLimitWindow;
+  windows?: Record<string, ClaudeLimitWindow>;
+}
+
+export interface ClaudeUsageResponse {
+  installed: boolean;
+  usage: ClaudeUsage | null;
+}
+
 export interface Settings {
   config: Config;
   home: string;

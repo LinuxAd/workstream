@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, FolderGit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ClaudeUsagePanel } from "../components/ClaudeUsage";
 import { ModelInput } from "../components/ModelInput";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
 import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
@@ -302,6 +303,8 @@ export function SettingsPage() {
         </Labelled>
         <Button disabled={!saved.telemetry} tip={!saved.telemetry ? "Enable local usage counts first" : undefined} onClick={() => attempt(() => post("/telemetry/missing", { choice: missing }), "Choice recorded").then(telemetry.reload)}>Record choice</Button>
       </section>
+
+      <ClaudeUsagePanel />
 
       <Ladder config={saved} save={save} />
 

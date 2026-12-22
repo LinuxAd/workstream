@@ -1,5 +1,6 @@
 import { Hand, Play, Settings, Trophy, Workflow, Wrench, Scale } from "lucide-react";
 import { Link, NavLink, Outlet, useMatch } from "react-router-dom";
+import { ClaudeUsageBanner } from "./components/ClaudeUsage";
 import { Empty } from "./components/ui";
 import { tip, Tips } from "./components/Tips";
 import { useStore } from "./lib/store";
@@ -59,6 +60,7 @@ export function Layout() {
         )}
       </nav>
       <main>
+        <ClaudeUsageBanner />
         {!online && <div className="offline">Not connected to Workstream. Start it again in your terminal and this page will catch up.</div>}
         <Outlet />
       </main>

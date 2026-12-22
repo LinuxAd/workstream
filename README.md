@@ -61,6 +61,7 @@ An optional `category` (`wellness`, `gaming`, `programming`, `work`, `life advic
 | | |
 |---|---|
 | Settings | `~/.workstream/config.yaml` |
+| Claude Code usage | `~/.workstream/claude-usage.json` |
 | Run history and logs | `~/.workstream/runs/` |
 | Worktrees for runs on existing repos | `~/.workstream/worktrees/` |
 | New projects | Your projects folder, set in Settings |
@@ -241,6 +242,8 @@ To undo a change, `git revert` it, push the revert, and run `make install`. The 
 ## Local usage telemetry
 
 Settings can opt in to coarse local usage counts and an optional fixed-choice “What’s missing?” response. Nothing is sent anywhere automatically. Inspect, export or clear the counts in Settings; turning collection off keeps them until cleared. Workflow names, content, paths, identifiers and timestamps are not collected. The [specification](docs/SPEC.md#local-usage-telemetry) describes the counters and their limits.
+
+Separately, a banner on every page shows how much of your Claude Code limits you have used and when they reset, with more in Settings. The figures come from the last Claude Code step Workstream ran, at no extra cost, so they miss anything used elsewhere since.
 
 ## Development
 

@@ -393,6 +393,20 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .panel.improve > .labelled { max-width: none; }
 .improve textarea { min-height: 7em; }
 .panel h2 { font-size: 17px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.claude-usage .usage-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+.usage-list { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 460px; }
+.usage-row { display: flex; flex-direction: column; gap: 4px; }
+.usage-label { display: flex; justify-content: space-between; font-size: 13.5px; }
+.usage-meter { height: 8px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.usage-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.2s ease; }
+.usage-meter > span.high { background: var(--bad); }
+.usage-reset { font-size: 12.5px; }
+.usage-banner { position: sticky; top: 0; z-index: 5; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 22px; padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; text-decoration: none; }
+.usage-banner:hover { background: var(--sunken); }
+.usage-item { display: flex; align-items: center; gap: 8px; }
+.usage-item .usage-meter { width: 80px; height: 6px; }
+.usage-age { margin-left: auto; }
 .rows { width: 100%; }
 .rows li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); min-height: 51px; }
 .rows li code { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

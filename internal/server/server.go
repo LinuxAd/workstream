@@ -41,9 +41,11 @@ type Server struct {
 	LANHosts    []string
 	LANPassword string
 	// MetricsToken lets a device on the network read /metrics, and nothing else.
-	MetricsToken string
-	Telemetry    *telemetry.Store
-	settingsMu   sync.Mutex
+	MetricsToken  string
+	Telemetry     *telemetry.Store
+	settingsMu    sync.Mutex
+	claudeUsageMu sync.Mutex
+	claudeUsage   *harness.ClaudeUsageStore
 }
 
 // Hub passes engine updates to connected browsers.
@@ -211,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 
 	api("GET /api/settings", s.settings)
 	api("PUT /api/settings", s.saveSettings)
+	api("GET /api/claude/usage", s.getClaudeUsage)
 	api("GET /api/telemetry", func(*http.Request) (any, error) { return s.Telemetry.Snapshot(), nil })
 	api("DELETE /api/telemetry", func(*http.Request) (any, error) { return nil, s.Telemetry.Clear() })
 	api("POST /api/telemetry/missing", func(r *http.Request) (any, error) {
@@ -865,7 +868,7 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 		if err != nil {
 			return nil, err
 		}
-		return harness.Claude{Bin: bin, Hooks: c.ClaudeHooks}, nil
+		return harness.Claude{Bin: bin, Hooks: c.ClaudeHooks, OnRateLimit: s.recordClaudeUsage}, nil
 	}
 	h, ok := c.Harnesses[name]
 	if !ok && name == "pi" {
@@ -903,6 +906,27 @@ func find(name, missing string) (string, error) {
 		return p, nil
 	}
 	return "", errors.New(missing)
+}
+
+func (s *Server) claudeUsageStore() *harness.ClaudeUsageStore {
+	s.claudeUsageMu.Lock()
+	defer s.claudeUsageMu.Unlock()
+	if s.claudeUsage == nil {
+		s.claudeUsage = harness.OpenClaudeUsage(s.Config.Home)
+	}
+	return s.claudeUsage
+}
+
+func (s *Server) recordClaudeUsage(u harness.ClaudeUsage) {
+	s.claudeUsageStore().Record(u)
+}
+
+func (s *Server) getClaudeUsage(*http.Request) (any, error) {
+	_, err := findClaude()
+	return map[string]any{
+		"installed": err == nil,
+		"usage":     s.claudeUsageStore().Get(),
+	}, nil
 }
 
 func (s *Server) settings(*http.Request) (any, error) {
