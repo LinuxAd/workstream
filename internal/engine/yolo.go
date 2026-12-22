@@ -161,7 +161,7 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 		}
 		return
 	}
-	req := harness.Request{Dir: r.Workspace.Path, System: "You are an independent decision agent in an unattended workflow. Respond only in the requested JSON format.", Prompt: prompt, Model: settings.Model, Effort: settings.Effort, Permissions: "read", BudgetUSD: settings.BudgetUSD, FailFast: a.Rung < a.Rungs}
+	req := harness.Request{Dir: r.Workspace.Path, System: "You are an independent decision agent in an unattended workflow. Respond only in the requested JSON format.", Prompt: prompt, Model: settings.Model, Effort: settings.Effort, Permissions: "read", FailFast: a.Rung < a.Rungs}
 	key := r.ID + "/" + def.ID
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancels[key] = cancel
@@ -187,13 +187,15 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 						e.processes[pk] = pid
 					}
 				})
-				res, err = h.Run(tctx, req, func(ev harness.Event) {
-					if ev.Kind == harness.KindModel {
-						e.addModel(r, s, n, ev.Text)
-						return
-					}
-					log.emit(ev)
-				})
+				if req.BudgetUSD, err = e.budgetFor(r, settings.BudgetUSD); err == nil {
+					res, err = h.Run(tctx, req, func(ev harness.Event) {
+						if ev.Kind == harness.KindModel {
+							e.addModel(r, s, n, ev.Text)
+							return
+						}
+						log.emit(ev)
+					})
+				}
 				stop()
 				e.release(freeModel)
 			}
@@ -220,6 +222,9 @@ func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key, retry 
 	a := &s.Attempts[n]
 	a.Output, a.CostUSD, a.Turns, a.Denials = res.Output, res.CostUSD, res.Turns, res.Denials
 	a.Usage = res.Usage
+	if res.CostUSD != 0 {
+		e.publishAncestors(r)
+	}
 	if a.FinishedAt != nil { // cancelled or reset while the agent was running
 		e.save(r)
 		return
@@ -252,7 +257,7 @@ func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key, retry 
 		}
 	case err != nil:
 		finish(s, Failed, "Yolo decision: "+err.Error())
-		if broke && e.climbDecision(s, a) {
+		if broke && !errors.Is(err, harness.ErrBudget) && e.climbDecision(s, a) {
 			e.launchDecision(r, def, s, retry, true)
 		}
 	case d.Action == "approve":

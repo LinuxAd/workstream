@@ -115,6 +115,15 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
 	api("POST /api/runs/{run}/cancel", func(r *http.Request) (any, error) { return nil, s.Engine.Cancel(r.PathValue("run")) })
 	api("POST /api/runs/{run}/yolo", func(r *http.Request) (any, error) { return nil, s.Engine.EnableYolo(r.PathValue("run")) })
+	api("POST /api/runs/{run}/budget", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			BudgetUSD float64 `json:"budget_usd"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Engine.SetBudget(r.PathValue("run"), in.BudgetUSD)
+	})
 	api("POST /api/runs/{run}/steps/{step}/{action}", s.stepAction)
 	api("GET /api/runs/{run}/steps/{step}/attempts/{n}/events", func(r *http.Request) (any, error) {
 		n, err := strconv.Atoi(r.PathValue("n"))
@@ -349,6 +358,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		Model       string              `json:"model"`   // for steps that do not name one
 		LaunchAgent *engine.AgentChoice `json:"launch_agent"`
 		Yolo        bool                `json:"yolo"`
+		BudgetUSD   *float64            `json:"budget_usd"` // nil takes the Settings default
 	}](r)
 	if err != nil {
 		return nil, err
@@ -363,6 +373,13 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	inputs, err := workflow.CheckValues(d.Workflow.Inputs, in.Inputs)
 	if err != nil {
 		return nil, err
+	}
+	budget := s.Config.Get().RunBudgetUSD
+	if in.BudgetUSD != nil {
+		budget = *in.BudgetUSD
+	}
+	if budget < 0 {
+		return nil, errors.New("The spending cap cannot be negative")
 	}
 	model := strings.TrimSpace(in.Model)
 	if name := strings.TrimSpace(in.Harness); name != "" {
@@ -421,7 +438,7 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.StartWithMode(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent, in.Yolo); err != nil {
+	if err := s.Engine.StartWithMode(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent, in.Yolo, budget); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil

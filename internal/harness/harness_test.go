@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,6 +90,14 @@ func TestClaudeFailures(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestClaudeBudgetIsErrBudget(t *testing.T) {
+	bin := script(t, `echo '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":1.5}'; exit 1`)
+	res, err := Claude{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir()}, func(Event) {})
+	if !errors.Is(err, ErrBudget) || res.CostUSD != 1.5 {
+		t.Errorf("result = %+v, %v", res, err)
 	}
 }
 

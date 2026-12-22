@@ -398,6 +398,8 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .rows li code { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ladder li select { width: auto; }
 .ladder li input { flex: 1; min-width: 0; }
+.spend { display: inline-flex; gap: 6px; align-items: center; }
+.spend input { width: 90px; }
 .inline-form { display: grid; grid-template-columns: 150px 1fr auto; gap: 10px; align-items: end; width: 100%; }
 
 @media (max-width: 1000px) {

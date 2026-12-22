@@ -36,7 +36,8 @@ type Config struct {
 	MaxParallelFree int                `yaml:"max_parallel_free" json:"max_parallel_free"` // of MaxParallel, how many may use free models
 	// FreeModels replaces openrouter/free for Pi: the first is used, and
 	// OpenRouter falls back through the rest in order.
-	FreeModels []string `yaml:"free_models,omitempty" json:"free_models"`
+	FreeModels   []string `yaml:"free_models,omitempty" json:"free_models"`
+	RunBudgetUSD float64  `yaml:"run_budget_usd,omitempty" json:"run_budget_usd"` // cap for new runs; 0 is none
 }
 
 const (
@@ -151,6 +152,9 @@ func (c Config) check() error {
 		if !strings.HasPrefix(m, "openrouter/") || !strings.HasSuffix(m, ":free") {
 			return fmt.Errorf("%q is not a free OpenRouter model. Use a name like openrouter/vendor/model:free", m)
 		}
+	}
+	if c.RunBudgetUSD < 0 {
+		return errors.New("The spending cap cannot be negative")
 	}
 	if strings.TrimSpace(c.ProjectsDir) == "" {
 		return errors.New("Choose a projects folder")

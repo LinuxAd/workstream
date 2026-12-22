@@ -13,6 +13,7 @@ const config: Config = {
   ladder: null,
   max_parallel: 4,
   max_parallel_free: 2,
+  run_budget_usd: 0,
   notifications: false,
   claude_hooks: false,
   telemetry: false,

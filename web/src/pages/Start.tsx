@@ -49,6 +49,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [repo, setRepo] = useState(() => previous?.workspace.repo ?? (previous?.workspace.type === "repo" ? previous.workspace.path : localStorage.getItem("last-repo")) ?? "");
   const [inPlace, setInPlace] = useState(previous?.workspace.type === "repo" && !previous.workspace.repo);
   const [yolo, setYolo] = useState(false);
+  const [cap, setCap] = useState(String(settings.config.run_budget_usd || ""));
 
   const subject = inputs.map((f) => (f.type === "text" || f.type === "string" ? values[f.id] : "")).find((v) => v?.trim()) ?? "";
   const projectName = project ?? slug(subject);
@@ -95,7 +96,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const start = () =>
     attempt(async () => {
       if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo });
+      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo, budget_usd: Number(cap) });
       navigate(`/runs/${id}`);
     });
 
@@ -205,6 +206,12 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           </Labelled>}
         </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
+
+        {agents.length + Number(orchestrator) > 0 && (
+          <Labelled label="Spending cap ($)" help="The most this run and its child runs may spend, at API prices. Leave empty for no cap. Command harnesses report no cost, so the cap cannot see them.">
+            <input type="number" min={0} step="any" value={cap} onChange={(e) => setCap(e.target.value)} placeholder="No cap" />
+          </Labelled>
+        )}
 
         <div className="labelled">
           <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>

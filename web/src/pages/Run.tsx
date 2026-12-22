@@ -39,6 +39,48 @@ export function RunPage() {
   return <RunView key={run.id} run={run} />;
 }
 
+/** What the run has cost, child runs included, against the cap of its root run. */
+function Spend({ id }: { id: string }) {
+  const { runs, attempt } = useStore();
+  const [draft, setDraft] = useState<string | null>(null);
+  const summary = runs?.find((r) => r.id === id);
+  if (!summary) return null;
+  let root = summary;
+  for (let up; (up = runs!.find((r) => r.id === root.parent_run_id)); ) root = up;
+  const cap = root.budget_usd ?? 0;
+  const save = async () => {
+    if (await attempt(() => post(`/runs/${id}/budget`, { budget_usd: Number(draft) }), "Spending cap saved")) setDraft(null);
+  };
+  if (draft !== null) {
+    return (
+      <span className="spend">
+        <input
+          type="number"
+          min={0}
+          step="any"
+          autoFocus
+          aria-label="Spending cap ($)"
+          placeholder="No cap"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            if (e.key === "Escape") setDraft(null);
+          }}
+        />
+        <Button tip="Save the cap. Nothing restarts until you continue a step" onClick={save}>Save</Button>
+        <Button kind="quiet" onClick={() => setDraft(null)}>Cancel</Button>
+      </span>
+    );
+  }
+  return (
+    <span className="spend" {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>
+      {cap > 0 ? `$${root.cost_usd.toFixed(2)} of $${cap.toFixed(2)}${root === summary ? "" : " for the whole run"}` : summary.cost_usd > 0 ? `${money(summary.cost_usd)} at API prices` : null}
+      <Button kind="quiet" icon={Pencil} aria-label="Change the spending cap" tip="Change the spending cap" onClick={() => setDraft(String(cap || ""))} />
+    </span>
+  );
+}
+
 /** The step that deserves attention: one that needs a person, then one that is working, then the last to finish. */
 function focusOf(run: Run): string {
   const steps = run.workflow.steps;
@@ -75,7 +117,6 @@ function RunView({ run }: { run: Run }) {
 
   const def = run.workflow.steps.find((s) => s.id === selected)!;
   const state = run.steps[selected];
-  const cost = Object.values(run.steps).reduce((n, s) => n + s.attempts.reduce((m, a) => m + (a.cost_usd ?? 0), 0), 0);
   const waitingElsewhere = run.workflow.steps.find((s) => run.steps[s.id].status === "waiting" && s.id !== selected);
   const open = (target: string) => attempt(() => post(`/runs/${run.id}/open`, { target }));
 
@@ -108,7 +149,7 @@ function RunView({ run }: { run: Run }) {
             <Link to={improving ? "/improve" : `/workflows/${run.workflow_id}`}> {run.workflow.name}</Link>
             {run.parent_run_id && <Link to={`/runs/${run.parent_run_id}`}>From parent run</Link>}
             <span>{duration(run.created_at, run.finished_at, now)}</span>
-            {cost > 0 && <span {...tip("What this would cost at API prices. A Claude subscription is not charged per run")}>{money(cost)} at API prices</span>}
+            <Spend id={run.id} />
             {run.workflow.defaults.harness && <span {...tip("The harness for steps that do not name their own")}>{harnessLabel(run.workflow.defaults.harness)}</span>}
             {run.workspace.branch && <code>{run.workspace.branch}</code>}
           </p>

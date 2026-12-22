@@ -251,7 +251,7 @@ Pi is built in: `pi --mode json`, with the prompt on stdin and Workstream's inst
 - **`read` is enforced** with `--tools read,grep,find,ls --no-mcp`. Such a step has no shell, so it cannot run `git diff`, and no MCP tools.
 - **Project resources.** In JSON mode Pi cannot ask whether to trust a folder, so it skips the project's settings and resources under `.pi`, such as extensions and skills, and project `.agents/skills`, unless the folder is already trusted or Pi's `defaultProjectTrust` is `always`. `AGENTS.md` and `CLAUDE.md` load either way.
 - **`edit` and `auto` are not enforced.** Pi has no permission modes: outside `read`, it can change files and run any command.
-- **`budget_usd` is not supported.**
+- **`budget_usd`** is enforced against the cost Pi reports, added up over one attempt and its 429 retries. Once it is reached Pi is stopped and the step fails, keeping the cost, output and session, unless the reply that crossed it was the last one anyway.
 
 A command named `pi` in `harnesses` replaces the built-in harness, so a setup someone made for themselves does not change silently **(call)**. It runs like any other command, except that an effective model is added as `--model <model>` if the command has no `{{model}}`. The one exception is exactly `[pi, -p]`, which Settings used to suggest: it is dropped when the settings are loaded, and the next save removes it from the file.
 
@@ -275,6 +275,17 @@ Every rung names a known harness and a model other than `ladder`. The model name
 - **Rate limits.** Below the top rung, Pi retries an OpenRouter 429 once rather than five times, as the next rung can take over.
 
 The step's rung is saved with the run, and each ladder attempt shows its position, such as "rung 2 of 4".
+
+### Spending caps
+
+A run can have a cap on what it and all its descendant runs spend, at API prices. Settings holds the default for new runs (`run_budget_usd`; 0 is none, negative is refused). The Start page is prefilled with it, `POST /runs` accepts `budget_usd` to override it, and Improve runs use the default. The cap is stored on the root run only.
+
+- **Costs roll up.** A run's total, in lists, on its page and against its cap, includes its child runs. Deleting a child run takes its cost out of the total.
+- **Before each agent attempt or Yolo decision**, once the recorded spend has reached the cap the step fails with `This run has reached its spending cap ($1.02 of $1.00). Raise the cap, then continue.` No agent ran, so it has no score, and Continue asks again for what that attempt was for, such as a check's output.
+- **Otherwise the agent is limited** to the smaller of the step's `budget_usd` and what is left of the cap.
+- **A stop at a spending limit never climbs the model ladder**, as a stronger model would only spend more.
+- **Raising it.** The run page shows the spend against the cap and can change it (`POST /api/runs/{run}/budget`; a child's id applies to its root). Nothing restarts by itself.
+- **Overshoot.** Cost is recorded when an attempt ends, so steps running side by side can together pass the cap. Claude Code and Pi can also pass their limit by the reply that crosses it. Command harnesses report no cost, so a cap cannot see or limit them.
 
 ### Command line
 

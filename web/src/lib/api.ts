@@ -181,6 +181,7 @@ export interface RunSummary {
   updated_at: string;
   finished_at?: string;
   cost_usd: number;
+  budget_usd?: number;
   parent_run_id?: string;
   steps: {
     id: string;
@@ -236,6 +237,7 @@ export interface Config {
   ladder: Required<AgentChoice>[] | null;
   max_parallel: number;
   max_parallel_free: number;
+  run_budget_usd: number;
   notifications: boolean;
   claude_hooks: boolean;
   telemetry: boolean;

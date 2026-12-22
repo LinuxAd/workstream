@@ -106,12 +106,12 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	var total Result
 	var models []string
 	for retries := 0; ; retries++ {
-		res, err := p.runOnce(ctx, req, &models, emit)
+		res, err := p.runOnce(ctx, req, total.CostUSD, &models, emit)
 		total.CostUSD += res.CostUSD
 		total.Turns += res.Turns
 		total.Usage.add(res.Usage)
 		res.CostUSD, res.Turns, res.Usage = total.CostUSD, total.Turns, total.Usage
-		if err == nil || retries == limit || !strings.HasPrefix(model, "openrouter/") || !retryableRateLimit(err) {
+		if err == nil || errors.Is(err, ErrBudget) || retries == limit || !strings.HasPrefix(model, "openrouter/") || !retryableRateLimit(err) {
 			return res, err
 		}
 
@@ -140,14 +140,20 @@ func retryableRateLimit(err error) bool {
 	return strings.Contains(s, "429") && !strings.Contains(s, "per-day") && !strings.Contains(s, "per day")
 }
 
-func (p Pi) runOnce(ctx context.Context, req Request, models *[]string, emit func(Event)) (Result, error) {
-	s := &piStream{dir: req.Dir, emit: emit, models: *models}
+// runOnce makes one try. spent is the cost of earlier tries, which counts
+// towards the request's spending limit.
+func (p Pi) runOnce(ctx context.Context, req Request, spent float64, models *[]string, emit func(Event)) (Result, error) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := &piStream{dir: req.Dir, emit: emit, models: *models, budget: req.BudgetUSD, spent: spent, cancel: cancel}
 	defer func() { *models = s.models }()
-	err := execOutput(ctx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
+	err := execOutput(runCtx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
 	res, serr := s.result()
 	switch {
 	case ctx.Err() != nil:
 		return res, err
+	case s.over:
+		return res, BudgetError(fmt.Sprintf("Stopped at its spending limit of $%.2f", req.BudgetUSD))
 	case errors.Is(err, errOversizedRecord):
 		return res, err
 	case serr != nil && !errors.Is(serr, errPiNoResult):
@@ -225,6 +231,10 @@ type piStream struct {
 	last      *piLine // the last assistant message
 	lastText  string
 	stderr    OutputTail
+
+	budget, spent float64 // the limit, if any, and what earlier tries cost
+	over          bool    // stopped at the limit before the final reply
+	cancel        context.CancelFunc
 }
 
 func (s *piStream) stderrLine(line string) {
@@ -272,7 +282,13 @@ func (s *piStream) assistant(l piLine) {
 		s.emit(Event{Kind: KindModel, Text: model})
 	}
 	u := l.Message.Usage
+	before := s.spent + s.cost
 	s.cost += u.Cost.Total
+	// The reply that crosses the limit is kept if it was the last one anyway.
+	if s.budget > 0 && before < s.budget && s.spent+s.cost >= s.budget && l.Message.StopReason != "stop" {
+		s.over = true
+		s.cancel()
+	}
 	s.usage.add(Usage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadTokens: u.CacheRead, CacheCreationTokens: u.CacheWrite})
 	s.turns++
 	s.last = &l

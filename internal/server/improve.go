@@ -84,7 +84,7 @@ func (s *Server) improve(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.Start(id, title, improveID, w, inputs, ws); err != nil {
+	if err := s.Engine.StartWithMode(id, title, improveID, w, inputs, ws, nil, false, s.Config.Get().RunBudgetUSD); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil

@@ -55,7 +55,7 @@ func (r *Run) scores() []Score {
 	// A comparison has no on_fail, so its check never sends work back.
 	check := r.Steps["check"]
 	checkFailed := r.WorkflowID == "compare" && check != nil && check.Status == Failed &&
-		!strings.Contains(check.Error, errInterrupted.Error())
+		!strings.Contains(check.Error, errInterrupted.Error()) && !strings.Contains(check.Error, capReached)
 
 	// Work still rejected when a check loop ran out was never sent back again.
 	rejected := map[string]bool{}
@@ -77,7 +77,7 @@ func (r *Run) scores() []Score {
 			if !decision {
 				next, last = a.Reason, false
 			}
-			if a.Harness == "" || a.FinishedAt == nil || a.Status == Cancelled || strings.Contains(a.Error, errInterrupted.Error()) {
+			if a.Harness == "" || a.FinishedAt == nil || a.Status == Cancelled || strings.Contains(a.Error, errInterrupted.Error()) || strings.Contains(a.Error, capReached) {
 				continue
 			}
 			sc := Score{

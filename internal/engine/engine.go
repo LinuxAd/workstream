@@ -164,12 +164,13 @@ func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, input
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false)
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false, 0)
 }
 
-// StartWithMode starts a run with the optional unattended decision mode.
-func (e *Engine) StartWithMode(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, choice *AgentChoice, yolo bool) error {
-	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, yolo)
+// StartWithMode starts a run with the optional unattended decision mode and
+// spending cap.
+func (e *Engine) StartWithMode(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, choice *AgentChoice, yolo bool, budget float64) error {
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, yolo, budget)
 }
 
 // StartChild begins a run triggered by a foreach step in a parent run.
@@ -178,10 +179,10 @@ func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, 
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice, false)
+	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice, false, 0)
 }
 
-func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice, yolo bool) error {
+func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice, yolo bool, budget float64) error {
 	if launch != nil {
 		choice := *launch
 		launch = &choice
@@ -190,7 +191,7 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	r := &Run{
 		ID: id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
-		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch,
+		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget,
 	}
 	for _, s := range r.Workflow.Steps {
 		r.Steps[s.ID] = &Step{Status: Pending, Attempts: []Attempt{}}
@@ -210,7 +211,7 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	e.opt.Telemetry.Start(parentID != "", ws.Type, w)
 	e.advance(r)
 	if e.opt.WatchRun != nil && !orchestrates(w) {
-		sum, dir := r.summary(), e.runDir(id)
+		sum, dir := e.summary(r), e.runDir(id)
 		e.wg.Add(1)
 		go func() {
 			defer e.wg.Done()
@@ -283,7 +284,7 @@ func (e *Engine) changed(r *Run, was Status) {
 	e.save(r)
 	close(e.childCh)
 	e.childCh = make(chan struct{})
-	sum := r.summary()
+	sum := e.summary(r)
 	e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 	if r.Status != was && !e.closed {
 		if !e.loading && (r.Status == Succeeded || r.Status == Failed || r.Status == Cancelled) {
@@ -307,7 +308,7 @@ func (e *Engine) changed(r *Run, was Status) {
 	}
 }
 
-func (e *Engine) notify(r *Run, msg string) { go e.opt.Notify(r.summary(), msg) }
+func (e *Engine) notify(r *Run, msg string) { go e.opt.Notify(e.summary(r), msg) }
 
 // finish closes the current attempt and sets the step's state.
 func finish(s *Step, status Status, errText string) {
@@ -520,14 +521,14 @@ func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Co
 			e.mu.Lock()
 			fn(s.Children)
 			e.save(r)
-			sum := r.summary()
+			sum := e.summary(r)
 			e.mu.Unlock()
 			e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 		}
 		e.mu.Lock()
 		s.Children = children
 		e.save(r)
-		sum := r.summary()
+		sum := e.summary(r)
 		e.mu.Unlock()
 		e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 
@@ -781,7 +782,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	}
 	req := harness.Request{
 		Dir: r.Workspace.Path, System: systemPrompt, Model: settings.Model, Effort: settings.Effort,
-		Permissions: settings.Permissions, BudgetUSD: settings.BudgetUSD, Integrations: settings.Integrations,
+		Permissions: settings.Permissions, Integrations: settings.Integrations,
 		FailFast: a.Rung < a.Rungs,
 	}
 	start := r.startPrompt(def)
@@ -822,6 +823,10 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	n := len(s.Attempts) // the index this attempt is about to take
 
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
+		var err error
+		if req.BudgetUSD, err = e.budgetFor(r, settings.BudgetUSD); err != nil {
+			return harness.Result{}, err
+		}
 		res, err := h.Run(ctx, req, func(ev harness.Event) {
 			if ev.Kind == harness.KindSession {
 				e.mu.Lock()
@@ -916,6 +921,9 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 	a := &s.Attempts[n]
 	a.Output, a.CostUSD, a.Turns, a.Denials = res.Output, res.CostUSD, res.Turns, res.Denials
 	a.Usage = res.Usage
+	if res.CostUSD != 0 {
+		e.publishAncestors(r)
+	}
 	if res.SessionID != "" {
 		a.SessionID = res.SessionID
 	}
@@ -963,7 +971,8 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 		s.Error += fmt.Sprintf(". Sent back for fixes %d times"+loopsExhausted, s.Loops)
 	}
 	// A FAIL verdict is the judge doing its job, not a reason to replace it.
-	if def.Type == workflow.TypeAgent && !errors.Is(err, errCheck) {
+	// A stronger model would only spend more past a spending limit.
+	if def.Type == workflow.TypeAgent && !errors.Is(err, errCheck) && !errors.Is(err, harness.ErrBudget) {
 		e.escalate(s)
 	}
 	e.advance(r)
@@ -1138,6 +1147,8 @@ func (e *Engine) rerun(runID, stepID string, keep bool, message string, opt *Con
 		}
 		r.clearLoops()
 		interrupted := s.Status != Succeeded
+		last := s.current()
+		unstarted := last != nil && strings.HasPrefix(last.Error, capReached)
 		e.reset(r, stepID)
 		if !keep {
 			s.Rung = 0
@@ -1146,6 +1157,13 @@ func (e *Engine) rerun(runID, stepID string, keep bool, message string, opt *Con
 			s.Next = &FollowUp{Reason: ReasonFeedback, Message: message}
 			if interrupted || strings.TrimSpace(message) == "" {
 				s.Next.Reason = ReasonResume
+			}
+			// The cap stopped the last attempt before the agent saw what it
+			// was for, so ask that again.
+			if unstarted && last.Reason != ReasonStart {
+				s.Next = &FollowUp{Reason: last.Reason, Message: strings.TrimSpace(last.Message + "\n\n" + message), Climbed: last.Reason == ReasonEscalate}
+			} else if unstarted && strings.TrimSpace(message) == "" {
+				s.Next = nil
 			}
 		}
 		r.revive()
@@ -1219,6 +1237,7 @@ func (e *Engine) Delete(runID string) error {
 	}
 	delete(e.runs, runID)
 	e.opt.OnUpdate(Update{RunID: runID, Deleted: true})
+	e.publishAncestors(r)
 	return nil
 }
 
@@ -1227,8 +1246,11 @@ func (e *Engine) List() []Summary {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := make([]Summary, 0, len(e.runs))
+	spend := e.spend()
 	for _, r := range e.runs {
-		out = append(out, r.summary())
+		s := r.summary()
+		s.CostUSD = spend[r.ID]
+		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out

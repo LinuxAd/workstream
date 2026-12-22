@@ -190,7 +190,7 @@ export function SettingsPage() {
   const saved = settings.data.config;
   const save = (c: Partial<Config>) => attempt(() => put("/settings", { ...saved, ...c }).then(settings.reload), "Saved");
   const edit = (c: Partial<Config>) => setForm({ ...form, ...c });
-  const changed = (["projects_dir", "editor", "default_model", "decision_harness", "decision_model", "max_parallel", "max_parallel_free"] as const).some((k) => form[k] !== saved[k]);
+  const changed = (["projects_dir", "editor", "default_model", "decision_harness", "decision_model", "max_parallel", "max_parallel_free", "run_budget_usd"] as const).some((k) => form[k] !== saved[k]);
 
   return (
     <div className="page">
@@ -242,6 +242,9 @@ export function SettingsPage() {
         </Labelled>
         <Labelled label="Free agents at once" help="Of those, how many may use free models. OpenRouter limits all free models together to 20 requests a minute.">
           <input type="number" min={1} max={16} value={form.max_parallel_free} onChange={(e) => edit({ max_parallel_free: Number(e.target.value) })} />
+        </Labelled>
+        <Labelled label="Spending cap ($)" help="The most a new run and its child runs may spend, at API prices. 0 means no cap.">
+          <input type="number" min={0} step="any" value={form.run_budget_usd} onChange={(e) => edit({ run_budget_usd: Number(e.target.value) })} />
         </Labelled>
         <Labelled label="Editor command" help="Used by “Open in editor”.">
           <input value={form.editor} onChange={(e) => edit({ editor: e.target.value })} spellCheck={false} />

@@ -41,6 +41,9 @@ type Run struct {
 	// AgentOverride applies to future agent attempts in this run. It never
 	// changes the source workflow or an attempt that has already started.
 	AgentOverride *AgentChoice `json:"agent_override,omitempty"`
+	// BudgetUSD caps what a root run and its descendants may spend. 0 is no
+	// cap. It is never set on a child run.
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
 }
 
 // ChildRun tracks one triggered workflow run from a foreach step.
@@ -240,7 +243,8 @@ type Summary struct {
 	CreatedAt   time.Time     `json:"created_at"`
 	UpdatedAt   time.Time     `json:"updated_at"`
 	FinishedAt  *time.Time    `json:"finished_at,omitempty"`
-	CostUSD     float64       `json:"cost_usd"`
+	CostUSD     float64       `json:"cost_usd"` // includes child runs, as the engine publishes it
+	BudgetUSD   float64       `json:"budget_usd,omitempty"`
 	ParentRunID string        `json:"parent_run_id,omitempty"`
 	Steps       []StepSummary `json:"steps"`
 }
@@ -259,11 +263,22 @@ type StepSummary struct {
 	Models  []string `json:"models,omitempty"`
 }
 
+// cost is what the run's own attempts spent, without its child runs.
+func (r *Run) cost() float64 {
+	var total float64
+	for _, s := range r.Steps {
+		for _, a := range s.Attempts {
+			total += a.CostUSD
+		}
+	}
+	return total
+}
+
 func (r *Run) summary() Summary {
 	s := Summary{
 		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID, Category: r.Workflow.Category,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
-		ParentRunID: r.ParentRunID,
+		ParentRunID: r.ParentRunID, BudgetUSD: r.BudgetUSD, CostUSD: r.cost(),
 	}
 	if r.Workspace.Repo != "" {
 		s.Project = r.Workspace.Repo
@@ -272,9 +287,6 @@ func (r *Run) summary() Summary {
 	}
 	for _, d := range r.Workflow.Steps {
 		st := r.Steps[d.ID]
-		for _, a := range st.Attempts {
-			s.CostUSD += a.CostUSD
-		}
 		msg, _, _ := strings.Cut(st.Error, "\n")
 		var harness, model string
 		var models []string

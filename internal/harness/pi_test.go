@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -296,5 +297,36 @@ func TestPiRateLimitsThatAreNotWorthWaitingFor(t *testing.T) {
 				t.Errorf("err = %v, calls = %q, want %d", err, calls, tc.calls)
 			}
 		})
+	}
+}
+
+func TestPiStopsAtItsSpendingLimit(t *testing.T) {
+	reply := func(reason, text string) string {
+		return `echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"` + text + `"}],"stopReason":"` + reason + `","usage":{"cost":{"total":0.6}}}}'` + "\n"
+	}
+	head := `echo '{"type":"session","id":"s1"}'` + "\n"
+	bin := script(t, head+reply("toolUse", "one")+reply("toolUse", "two")+"exec sleep 30")
+	res, err := Pi{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir(), BudgetUSD: 1}, func(Event) {})
+	if !errors.Is(err, ErrBudget) || err.Error() != "Stopped at its spending limit of $1.00" {
+		t.Fatalf("err = %v", err)
+	}
+	if res.CostUSD != 1.2 || res.Output != "two" || res.SessionID != "s1" {
+		t.Errorf("res = %+v", res)
+	}
+	// A final reply that crosses the limit is kept.
+	bin = script(t, head+reply("toolUse", "one")+reply("stop", "done"))
+	res, err = Pi{Bin: bin}.Run(context.Background(), Request{Dir: t.TempDir(), BudgetUSD: 1}, func(Event) {})
+	if err != nil || res.Output != "done" {
+		t.Errorf("res = %+v, %v", res, err)
+	}
+}
+
+func TestPiDoesNotRetryOverItsLimit(t *testing.T) {
+	bin := script(t, `echo '{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429 rate limit exceeded","usage":{"cost":{"total":0.6}}}}'`)
+	slept := 0
+	p := Pi{Bin: bin, sleep: func(context.Context, time.Duration) error { slept++; return nil }}
+	res, err := p.Run(context.Background(), Request{Dir: t.TempDir(), Model: "openrouter/free", BudgetUSD: 1}, func(Event) {})
+	if !errors.Is(err, ErrBudget) || slept != 1 || res.CostUSD != 1.2 {
+		t.Errorf("res = %+v, err = %v, slept %d times", res, err, slept)
 	}
 }

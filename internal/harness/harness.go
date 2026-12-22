@@ -85,6 +85,15 @@ func (u *Usage) add(v Usage) {
 	u.CacheCreationTokens += v.CacheCreationTokens
 }
 
+// ErrBudget matches, with errors.Is, a run stopped by a spending limit.
+var ErrBudget = errors.New("spending limit reached")
+
+// BudgetError is an ErrBudget with its own wording.
+type BudgetError string
+
+func (e BudgetError) Error() string        { return string(e) }
+func (e BudgetError) Is(target error) bool { return target == ErrBudget }
+
 type Harness interface {
 	// Run blocks until the agent finishes. The result is filled in as far as
 	// possible even when an error is returned.

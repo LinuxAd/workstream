@@ -178,6 +178,8 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		message := res.Output
 		res.Output = ""
 		return res, errors.New(message)
+	case final != nil && final.Subtype == "error_max_budget_usd":
+		return res, BudgetError(failure(final))
 	case final != nil && final.IsError:
 		return res, errors.New(failure(final))
 	case limit != "":

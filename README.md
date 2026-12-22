@@ -146,7 +146,7 @@ OpenRouter allows 20 requests a minute across all free models, so only two free 
 - `effort` sets Pi's thinking level.
 - `read` is enforced: the agent can only read and search files. It has no shell, so it cannot run `git diff`, and no MCP tools.
 - `edit` and `auto` are **not** enforced. Pi never asks before acting, so those steps can change files and run any command.
-- `budget_usd` is ignored.
+- `budget_usd` stops the step once Pi's reported cost reaches it.
 
 A harness of your own called `pi` in `config.yaml` replaces the built-in one and works as any other command, except that the model is added as `--model <model>` if the command has no `{{model}}`. The old suggestion, `pi: { command: [pi, -p] }`, is dropped in favour of the built-in.
 
@@ -199,6 +199,10 @@ It uses `http://127.0.0.1:4400`, or `WORKSTREAM_URL`.
 Turn on **Yolo mode** when starting a run, or enable it on a running or waiting run. An independent agent reviews handoffs, fills their fields, requests changes when needed and answers agent questions instead of asking you. The choice also applies to active and future child runs. Decisions and their reasoning are recorded in the run. It cannot be switched off for that run. In Settings you can choose a harness and model for these decisions, such as a cheaper one; otherwise each step's own agent is used. An unusable reply is asked for once more.
 
 Yolo mode can make consequential decisions without you and adds agent cost. It does not change harness permissions, invent credentials or guarantee success: invalid decisions, unavailable information, agent errors and repeated decision loops fail the run. Review workflows and their shell commands before using it.
+
+## Spending caps
+
+Give a run a **Spending cap** on the Start page, or set a default in Settings. It covers the run and its child runs, at API prices. Once it is reached no further agent starts and the step fails; raise the cap on the run page, then **Continue**. Steps running side by side can overshoot it, and command harnesses report no cost, so it cannot see them.
 
 ## Scoreboard
 

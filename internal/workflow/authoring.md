@@ -91,7 +91,7 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 | `permissions` | `read`: look only. `edit`: change files. `auto` (default): routine work goes ahead, risky actions are blocked. `full`: no checks. Pi enforces only `read`, where the agent has no shell (so no `git diff`) and no MCP tools; other harnesses enforce nothing |
 | `harness` | `claude`, `pi`, or one defined in Settings |
 | `timeout_minutes` | Default 60 |
-| `budget_usd` | Stop when the step has cost this much. Claude Code only |
+| `budget_usd` | Stop when the step has cost this much. Claude Code and Pi only: command harnesses report no cost, so neither this nor a run's spending cap can see them |
 | `integrations` | `true` loads the user's own MCP servers and skills, which roughly doubles the starting context. Off by default; `true` on the step or in `defaults` wins. Claude Code only: it does nothing for Pi or command harnesses |
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
