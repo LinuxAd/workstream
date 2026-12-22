@@ -174,7 +174,17 @@ export interface RunSummary {
   finished_at?: string;
   cost_usd: number;
   parent_run_id?: string;
-  steps: { id: string; name: string; type: StepType; status: Status; asking?: boolean; error?: string }[];
+  steps: {
+    id: string;
+    name: string;
+    type: StepType;
+    status: Status;
+    asking?: boolean;
+    error?: string;
+    harness?: string;
+    model?: string;
+    models?: string[];
+  }[];
 }
 
 export interface AgentEvent {

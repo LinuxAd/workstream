@@ -24,10 +24,11 @@ func TestClaudeStream(t *testing.T) {
 	dir := t.TempDir()
 	bin := script(t, `cat > prompt.txt; printf '%s\n' "$@" > args.txt
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
-echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"thinking","thinking":""},{"type":"text","text":"Hello"}]}}'
-echo '{"type":"assistant","session_id":"s1","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"'$PWD'/a/b.txt","content":"hi"}}]}}'
+echo '{"type":"assistant","session_id":"s1","message":{"model":"claude-opus-4-6","content":[{"type":"thinking","thinking":""},{"type":"text","text":"Hello"}]}}'
+echo '{"type":"assistant","session_id":"s1","message":{"model":"claude-opus-4-6","content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"'$PWD'/a/b.txt","content":"hi"}}]}}'
 echo '{"type":"user","session_id":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":false}]}}'
-echo '{"type":"assistant","parent_tool_use_id":"t9","session_id":"s1","message":{"content":[{"type":"text","text":"subagent noise"}]}}'
+echo '{"type":"assistant","session_id":"s1","message":{"model":"<synthetic>","content":[]}}'
+echo '{"type":"assistant","parent_tool_use_id":"t9","session_id":"s1","message":{"model":"claude-haiku-4-5","content":[{"type":"text","text":"subagent noise"}]}}'
 echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"result":"Done","total_cost_usd":0.5,"num_turns":3,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}]}'`)
 	// macOS temp directories are symlinks, and $PWD is resolved.
 	dir, _ = filepath.EvalSymlinks(dir)
@@ -43,11 +44,14 @@ echo '{"type":"result","subtype":"success","session_id":"s1","is_error":false,"r
 	for _, e := range events {
 		kinds = append(kinds, e.Kind)
 	}
-	if got := strings.Join(kinds, " "); got != "session text tool tool_result" {
+	if got := strings.Join(kinds, " "); got != "session model text tool tool_result" {
 		t.Errorf("events = %s", got)
 	}
-	if events[2].Text != "a/b.txt" || events[2].Detail != "hi" {
-		t.Errorf("tool event = %+v", events[2])
+	if events[1].Text != "claude-opus-4-6" {
+		t.Errorf("model event = %+v", events[1])
+	}
+	if events[3].Text != "a/b.txt" || events[3].Detail != "hi" {
+		t.Errorf("tool event = %+v", events[3])
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
 	for _, want := range []string{"--resume\nold\n--fork-session", "--model\nopus", "dontAsk", "disableAllHooks"} {

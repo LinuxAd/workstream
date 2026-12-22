@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -92,6 +93,7 @@ type claudeBlock struct {
 func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
 	var res Result
 	var final *claudeLine
+	var models []string
 	var limit string
 	stderr := OutputTail{Limit: maxTextLine}
 
@@ -115,6 +117,10 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 						limit = "" // Claude may recover and send another reply.
 						if l.Error == "rate_limit" {
 							limit = "Claude Code reached a rate limit"
+						}
+						if m := l.Message.Model; m != "" && m != "<synthetic>" && !slices.Contains(models, m) {
+							models = append(models, m)
+							emit(Event{Kind: KindModel, Text: m})
 						}
 					}
 					for _, e := range blocks(l, req.Dir) {

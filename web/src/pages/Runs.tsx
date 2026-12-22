@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button, CategoryGroups, Empty, StatusBadge } from "../components/ui";
 import type { RunSummary } from "../lib/api";
 import { ago, duration, money, tilde } from "../lib/format";
+import { harnessLabel, modelSummary } from "../lib/harness";
 import { useClock, useStore, useTitle } from "../lib/store";
 
 function headline(r: RunSummary): string {
@@ -17,9 +18,12 @@ function headline(r: RunSummary): string {
 function Progress({ run }: { run: RunSummary }) {
   return (
     <span className="progress" aria-hidden>
-      {run.steps.map((s) => (
-        <i key={s.id} className={s.status} title={s.name} />
-      ))}
+      {run.steps.map((s) => {
+        const model = modelSummary(s);
+        const title = s.name + (s.harness ? ` · ${harnessLabel(s.harness)}` : '') +
+          (model.text && model.text !== "harness default" ? ` · ${model.text}` : '');
+        return <i key={s.id} className={s.status} title={title} />;
+      })}
     </span>
   );
 }

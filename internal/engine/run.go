@@ -238,6 +238,11 @@ type StepSummary struct {
 	Status Status `json:"status"`
 	Asking bool   `json:"asking,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Harness and model of the step's most recent agent attempt. Shown in
+	// the UI even after the step and run have finished.
+	Harness string   `json:"harness,omitempty"`
+	Model   string   `json:"model,omitempty"`
+	Models  []string `json:"models,omitempty"`
 }
 
 func (r *Run) summary() Summary {
@@ -257,7 +262,14 @@ func (r *Run) summary() Summary {
 			s.CostUSD += a.CostUSD
 		}
 		msg, _, _ := strings.Cut(st.Error, "\n")
-		s.Steps = append(s.Steps, StepSummary{d.ID, d.Name, d.Type, st.Status, st.Question != "", msg})
+		var harness, model string
+		var models []string
+		if a := st.current(); a != nil {
+			harness = a.Harness
+			model = a.Model
+			models = a.Models
+		}
+		s.Steps = append(s.Steps, StepSummary{d.ID, d.Name, d.Type, st.Status, st.Question != "", msg, harness, model, models})
 	}
 	return s
 }

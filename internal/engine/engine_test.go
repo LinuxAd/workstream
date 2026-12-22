@@ -784,6 +784,9 @@ func TestReportedModelsArePublishedAtOnce(t *testing.T) {
 	if !slices.Equal(during, []string{"vendor/served"}) || !slices.Equal(r.Steps["a"].Attempts[0].Models, during) {
 		t.Errorf("models while running = %v, afterwards = %v", during, r.Steps["a"].Attempts[0].Models)
 	}
+	if sum := r.summary().Steps[0]; sum.Harness != "claude" || !slices.Equal(sum.Models, during) {
+		t.Errorf("step summary after completion = %+v", sum)
+	}
 	b, err := os.ReadFile(eventPath(f.e.runDir("r"), "a", 0))
 	if err != nil || strings.Contains(string(b), "vendor/served") {
 		t.Errorf("the model belongs on the attempt, not in its activity: %s, %v", b, err)
