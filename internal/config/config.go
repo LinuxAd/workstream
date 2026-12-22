@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/LinuxAd/workstream/internal/harness"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -65,7 +66,7 @@ type Harness struct {
 
 // Builtin reports whether a harness needs no command in the settings. A custom
 // command may still be called "pi", and then replaces the built-in one.
-func Builtin(name string) bool { return name == "claude" || name == "pi" }
+func Builtin(name string) bool { return harness.IsBuiltin(name) }
 
 // Store holds the current settings and keeps them on disk.
 type Store struct {
@@ -94,7 +95,11 @@ func Open(home string) (*Store, error) {
 	if slices.Equal(s.c.Harnesses["pi"].Command, []string{"pi", "-p"}) {
 		delete(s.c.Harnesses, "pi")
 	}
-	if err := s.c.check(); err != nil {
+	reg, err := harness.Load(home)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.c.check(reg); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.path(), err)
 	}
 	return s, nil
@@ -125,7 +130,11 @@ func (s *Store) Update(fn func(*Config) error) error {
 	if err := fn(&c); err != nil {
 		return err
 	}
-	if err := c.check(); err != nil {
+	reg, err := harness.Load(s.Home)
+	if err != nil {
+		return err
+	}
+	if err := c.check(reg); err != nil {
 		return err
 	}
 	b, err := yaml.Marshal(c)
@@ -139,7 +148,10 @@ func (s *Store) Update(fn func(*Config) error) error {
 	return nil
 }
 
-func (c Config) check() error {
+func (c Config) check(reg *harness.Registry) error {
+	if reg == nil {
+		reg = harness.Builtins()
+	}
 	if c.MaxParallel < 1 || c.MaxParallel > 16 {
 		return errors.New("The number of agents at once must be between 1 and 16")
 	}
@@ -171,14 +183,20 @@ func (c Config) check() error {
 			return fmt.Errorf("The harness %q needs a command", name)
 		}
 	}
-	if _, ok := c.Harnesses[c.DefaultHarness]; !ok && !Builtin(c.DefaultHarness) {
+	exists := func(name string) bool {
+		if _, ok := c.Harnesses[name]; ok {
+			return true
+		}
+		return reg.Has(name)
+	}
+	if !exists(c.DefaultHarness) {
 		return fmt.Errorf("There is no harness called %q", c.DefaultHarness)
 	}
-	if _, ok := c.Harnesses[c.DecisionHarness]; !ok && c.DecisionHarness != "" && !Builtin(c.DecisionHarness) {
+	if c.DecisionHarness != "" && !exists(c.DecisionHarness) {
 		return fmt.Errorf("There is no harness called %q", c.DecisionHarness)
 	}
 	for _, r := range c.Ladder {
-		if _, ok := c.Harnesses[r.Harness]; !ok && !Builtin(r.Harness) {
+		if !exists(r.Harness) {
 			return fmt.Errorf("The model ladder uses a harness that does not exist: %q", r.Harness)
 		}
 		if m := strings.TrimSpace(r.Model); m == "" || m == "ladder" {

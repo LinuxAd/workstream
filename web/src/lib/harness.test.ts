@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, Config } from "./api";
-import { commandUsesModel, continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, routers, structuredActivity, takeOverCommand } from "./harness";
+import type { AgentEvent, Config, HarnessPlugin } from "./api";
+import { commandUsesModel, continuationChoice, effortChoices, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, routers, structuredActivity, takeOverCommand } from "./harness";
 
 const config: Config = {
   projects_dir: "~/projects",
@@ -101,7 +101,7 @@ describe("continuation harness choices", () => {
 });
 
 it("labels the built-in harnesses", () => {
-  expect(["claude", "pi", "codex"].map(harnessLabel)).toEqual(["Claude Code", "Pi", "codex"]);
+  expect(["claude", "pi", "codex"].map((h) => harnessLabel(h))).toEqual(["Claude Code", "Pi", "codex"]);
 });
 
 it("knows which permissions each harness enforces", () => {
@@ -204,5 +204,23 @@ describe("model ladder", () => {
   it("is kept when continuing a ladder attempt", () => {
     expect(continuationChoice({ harness: "pi", model: "openrouter/free", rungs: 2 }, {}, { workflow: { defaults: {} } }, {}))
       .toEqual({ harness: "pi", model: "ladder" });
+  });
+});
+
+describe("plugin metadata", () => {
+  const plugins: HarnessPlugin[] = [
+    { name: "claude", label: "Claude Code", kind: "claude", permissions: "all", efforts: ["low", "high"], shorthands: ["haiku", "opus"], take_over: ["claude", "--resume", "{{session}}"], builtin: true, source: "builtin" },
+    { name: "aider", label: "Aider CLI", kind: "command", command: ["aider", "--model", "{{model}}", "{{prompt}}"], permissions: "read", efforts: ["low", "medium"], models: [{ value: "sonnet", label: "Fast" }], take_over: ["aider", "--session", "{{session}}"], builtin: false, source: "user" },
+  ];
+
+  it("drives names, labels, models, efforts, permissions, and take-over commands", () => {
+    expect(harnessNames(config, undefined, plugins)).toEqual(["claude", "aider", "other"]);
+    expect(harnessLabel("aider", plugins)).toBe("Aider CLI");
+    expect(effortChoices("claude", plugins)).toEqual(["low", "high"]);
+    expect(effortChoices("aider", plugins)).toEqual(["low", "medium"]);
+    expect(modelChoices(config, "aider", plugins)).toEqual([{ value: "sonnet", label: "Fast" }]);
+    expect(enforces(config, "aider", "read", plugins)).toBe(true);
+    expect(enforces(config, "aider", "edit", plugins)).toBe(false);
+    expect(takeOverCommand("aider", "sess-1", plugins)).toBe("aider --session sess-1");
   });
 });

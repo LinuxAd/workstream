@@ -471,12 +471,13 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   const failed = state.status === "failed";
   const stopped = failed || state.status === "cancelled";
   const config = settings.data?.config;
+  const plugins = settings.data?.plugins;
   const selectedHarness = harness || config?.default_harness || "claude";
   const historicalHarness = current?.harness ?? state.agent_override?.harness ?? run.agent_override?.harness ?? run.launch_agent?.harness;
   const changedHarness = !!current?.harness && selectedHarness !== current.harness;
   const unavailable = model !== ladderModel && settings.data?.found[selectedHarness] === false;
   const session = current?.session_id;
-  const command = session ? takeOverCommand(current?.harness, session) : undefined;
+  const command = session ? takeOverCommand(current?.harness, session, plugins) : undefined;
   const takeOver = command && (
     <>
       <Button
@@ -514,15 +515,15 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
           <div className="decision-fields">
             <Labelled label="Harness" help="The choice is kept for later attempts of this step.">
               <select aria-label="Continuation harness" value={selectedHarness} onChange={(e) => { setHarness(e.target.value); setModel(""); }}>
-                {harnessNames(config ?? {}, historicalHarness).map((name) => (
+                {harnessNames(config ?? {}, historicalHarness, plugins).map((name) => (
                   <option key={name} value={name} disabled={settings.data?.found[name] === false && name !== historicalHarness}>
-                    {harnessLabel(name)}{settings.data?.found[name] === false ? " (not installed)" : ""}
+                    {harnessLabel(name, plugins)}{settings.data?.found[name] === false ? " (not installed)" : ""}
                   </option>
                 ))}
               </select>
             </Labelled>
-            <Labelled label="Model" help={config ? modelHelp(config, selectedHarness) : "Leave blank to use the harness default."}>
-              <ModelInput choices={modelChoices(config ?? {}, selectedHarness)} aria-label="Continuation model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="Harness default" />
+            <Labelled label="Model" help={config ? modelHelp(config, selectedHarness, undefined, plugins) : "Leave blank to use the harness default."}>
+              <ModelInput choices={modelChoices(config ?? {}, selectedHarness, plugins)} aria-label="Continuation model" value={model} onChange={(e) => setModel(e.target.value)} placeholder="Harness default" />
             </Labelled>
           </div>
           <Switch checked={all} onChange={setAll} tip="Applies only to attempts started after this one. It does not edit the workflow or change attempts already running">
@@ -531,7 +532,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
           {all && <p className="help">This includes steps with explicit workflow settings. Running attempts and the source workflow stay unchanged.</p>}
           {changedHarness && (
             <p className="continuation-warning">
-              Conversation memory is not transferred: the new harness receives the task and recent recorded output as history. Permission enforcement may change{(def.permissions ?? run.workflow.defaults.permissions) === "read" && !enforces(config ?? {}, selectedHarness, "read") ? "; in particular, this read-only step may be able to write" : ""}. Inspect the new harness's rules before continuing.
+              Conversation memory is not transferred: the new harness receives the task and recent recorded output as history. Permission enforcement may change{(def.permissions ?? run.workflow.defaults.permissions) === "read" && !enforces(config ?? {}, selectedHarness, "read", plugins) ? "; in particular, this read-only step may be able to write" : ""}. Inspect the new harness's rules before continuing.
             </p>
           )}
         </div>

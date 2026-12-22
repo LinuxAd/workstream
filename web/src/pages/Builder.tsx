@@ -10,7 +10,7 @@ import { tip } from "../components/Tips";
 import { type AgentChoice, categories, categoryLabels, del, type Detail, type Entry, type Field, get, type Issue, post, put, type Settings, type SourceStatus, type StepDef, type StepType, type Workflow } from "../lib/api";
 import * as doc from "../lib/doc";
 import { plural, slug } from "../lib/format";
-import { harnessLabel, harnessNames, modelChoices } from "../lib/harness";
+import { effortChoices, harnessLabel, harnessNames, modelChoices } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
 const YamlEditor = lazy(() => import("../components/YamlEditor"));
@@ -420,15 +420,17 @@ interface FormProps {
 
 function AgentOptions({ value, inherited, settings, set }: { value: Partial<StepDef>; inherited?: Partial<StepDef>; settings: Settings; set: (key: string, v: unknown) => void }) {
   const base = (v: string | undefined, otherwise: string) => `Default (${v || otherwise})`;
+  const effectiveHarness = value.harness || inherited?.harness || settings.config.default_harness;
+  const efforts = effortChoices(effectiveHarness, settings.plugins);
   return (
     <div className="grid">
       <Labelled label="Model" tip="haiku, sonnet, opus or a full model name. Pi uses the models you set for the first three in Settings, and can use an OpenRouter router. Other commands need {{model}} to use it">
-        <ModelInput choices={modelChoices(settings.config, value.harness || inherited?.harness || settings.config.default_harness)} value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} onChange={(e) => set("model", e.target.value.trim())} />
+        <ModelInput choices={modelChoices(settings.config, effectiveHarness, settings.plugins)} value={value.model ?? ""} placeholder={base(inherited?.model || settings.config.default_model, "your usual model")} onChange={(e) => set("model", e.target.value.trim())} />
       </Labelled>
-      <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Claude Code and Pi only">
+      <Labelled label="Effort" tip="How hard the model thinks. Higher is slower and costs more. Supported harnesses come from plugin metadata">
         <select value={value.effort ?? ""} onChange={(e) => set("effort", e.target.value)}>
           <option value="">{base(inherited?.effort, "normal")}</option>
-          {["low", "medium", "high", "xhigh", "max"].map((m) => (
+          {(efforts.length ? efforts : value.effort ? [value.effort] : []).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </select>
@@ -444,10 +446,10 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
       </Labelled>
       <Labelled label="Harness" tip="The program that runs the agent. A harness named on a step is kept even if you choose another when you start a run">
         <select value={value.harness ?? ""} onChange={(e) => set("harness", e.target.value)}>
-          <option value="">{`Default (${harnessLabel(inherited?.harness || settings.config.default_harness)})`}</option>
-          {harnessNames(settings.config).map((h) => (
+          <option value="">{`Default (${harnessLabel(inherited?.harness || settings.config.default_harness, settings.plugins)})`}</option>
+          {harnessNames(settings.config, undefined, settings.plugins).map((h) => (
             <option key={h} value={h}>
-              {harnessLabel(h)}
+              {harnessLabel(h, settings.plugins)}
             </option>
           ))}
         </select>

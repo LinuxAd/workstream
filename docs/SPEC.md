@@ -269,6 +269,10 @@ Pi is built in: `pi --mode json`, with the prompt on stdin and Workstream's inst
 
 A command named `pi` in `harnesses` replaces the built-in harness, so a setup someone made for themselves does not change silently **(call)**. It runs like any other command, except that an effective model is added as `--model <model>` if the command has no `{{model}}`. The one exception is exactly `[pi, -p]`, which Settings used to suggest: it is dropped when the settings are loaded, and the next save removes it from the file.
 
+#### Harness plugins
+
+Built-in harnesses (`claude` and `pi`) are declared as embedded YAML manifests under `internal/harness/plugins/`, specifying their label, kind, binary, terminal `take_over` command (`{{session}}`), permission enforcement (`all`, `read`, or `none`), shorthand names, suggested `models`, supported `efforts` (`low`, `medium`, `high`, `xhigh`, `max`), and free-model support. User manifests under `$WORKSTREAM_HOME/harnesses/*.yaml` (or `.yml`) can add new command harnesses or override non-`claude` entries with the same declarative metadata; `kind: claude` and `kind: pi` use `bin` rather than `command`, and `kind: command` does not support `resumes`. Command harnesses expand `{{model}}`, `{{effort}}`, and `{{prompt}}` in their argv. Legacy `config.yaml` `harnesses` entries overlay the command on top of any matching plugin while preserving its metadata (such as Pi's models, shorthands, efforts, take-over template, and free-model support), and `/api/settings` returns the resolved list as `plugins`.
+
 ### Model ladder
 
 A step starts on the cheapest agent and moves up when it fails, without a person. Settings holds the ladder, cheapest first; it can be edited on the Settings page, which also offers a suggested one to start from:

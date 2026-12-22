@@ -101,6 +101,8 @@ harnesses:
     command: [codex, exec, --sandbox, workspace-write, "-"]
 ```
 
+Commands expand `{{model}}`, `{{effort}}`, and `{{prompt}}` when present. To also declare metadata such as label, suggested models, supported efforts, permissions, or a terminal `take_over` command (`{{session}}`), place a YAML manifest in `$WORKSTREAM_HOME/harnesses/` (see `internal/harness/plugins/` for the built-in `claude.yaml` and `pi.yaml` format).
+
 Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls, tokens, costs and the models that answered (even after the step or run finishes), and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
 
 To see why a step was expensive or cheap, point at the token count in its header: it splits into input, output, cache read and cache creation tokens. `workstream show <run> --json` has the same numbers. When a Claude Code step continues a session, its tokens and cost can include earlier attempts.

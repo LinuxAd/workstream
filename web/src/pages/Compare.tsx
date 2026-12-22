@@ -90,16 +90,16 @@ function CompareForm({ settings, repos }: { settings: Settings; repos: Repo[] })
           <div className="decision-fields" key={i}>
             <Labelled label={`Harness ${i + 1}`}>
               <select value={r.harness} onChange={(e) => set(i, { harness: e.target.value, model: "" })}>
-                {harnessNames(settings.config, r.harness).map((h) => (
+                {harnessNames(settings.config, r.harness, settings.plugins).map((h) => (
                   <option key={h} value={h} disabled={!settings.found[h] && h !== r.harness}>
-                    {harnessLabel(h)}
+                    {harnessLabel(h, settings.plugins)}
                     {settings.found[h] ? "" : " (not installed)"}
                   </option>
                 ))}
               </select>
             </Labelled>
             <Labelled label={`Model ${i + 1}`}>
-              <ModelInput choices={modelChoices(settings.config, r.harness)} value={r.model} onChange={(e) => set(i, { ...r, model: e.target.value })} placeholder="Harness default" />
+              <ModelInput choices={modelChoices(settings.config, r.harness, settings.plugins)} value={r.model} onChange={(e) => set(i, { ...r, model: e.target.value })} placeholder="Harness default" />
             </Labelled>
             {rows.length > 2 && (
               <Button icon={X} tip="Remove this contender" onClick={() => setRows(rows.filter((_, j) => j !== i))}>

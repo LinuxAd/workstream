@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ClaudeUsagePanel } from "../components/ClaudeUsage";
 import { ModelInput } from "../components/ModelInput";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
-import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
+import { type Config, del, get, type HarnessPlugin, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
 import { plural, tilde } from "../lib/format";
 import { builtInPi, harnessLabel, harnessNames, ladderModel, modelChoices, routers, suggestedLadder } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
@@ -19,14 +19,18 @@ const presets: Record<string, string[]> = {
 export const splitArgs = (s: string) => (s.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((a) => a.replace(/^(["'])(.*)\1$/, "$2"));
 const joinArgs = (a: string[]) => a.map((x) => (/\s/.test(x) || x === "" ? `"${x}"` : x)).join(" ");
 
-function Harnesses({ config, found, save }: { config: Config; found: Record<string, boolean>; save: (c: Partial<Config>) => Promise<boolean> }) {
+function Harnesses({ config, found, plugins, save }: { config: Config; found: Record<string, boolean>; plugins?: HarnessPlugin[]; save: (c: Partial<Config>) => Promise<boolean> }) {
   const all = config.harnesses ?? {};
+  const byName = new Map((plugins ?? []).map((p) => [p.name, p]));
+  const piPlugin = byName.get("pi");
+  const piModels = piPlugin?.models ?? routers;
+  const piShorthands = piPlugin?.shorthands ?? ["haiku", "sonnet", "opus"];
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [models, setModels] = useState(config.pi_models ?? {});
   const [free, setFree] = useState(() => [0, 1, 2].map((i) => config.free_models?.[i] ?? ""));
   const freeList = free.map((m) => m.trim()).filter(Boolean);
-  const modelsChanged = ["haiku", "sonnet", "opus"].some((m) => (models[m] ?? "") !== (config.pi_models?.[m] ?? "")) || freeList.join("\n") !== (config.free_models ?? []).join("\n");
+  const modelsChanged = piShorthands.some((m) => (models[m] ?? "") !== (config.pi_models?.[m] ?? "")) || freeList.join("\n") !== (config.free_models ?? []).join("\n");
   const { [name]: _, ...others } = all;
   return (
     <section className="panel">
@@ -35,10 +39,13 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
         The programs that run agent steps. Claude Code and Pi are built in. Any other command can be added: it receives the prompt on standard input, or wherever you write <code>{"{{prompt}}"}</code>, and its standard output becomes the result.
       </p>
       <ul className="rows">
-        {harnessNames(config).map((h) => (
+        {harnessNames(config, undefined, plugins).map((h) => {
+          const plugin = byName.get(h);
+          const desc = all[h] ? joinArgs(all[h].command) : plugin?.command?.length ? joinArgs(plugin.command) : plugin?.source === "user" ? "Plugin" : "Built in";
+          return (
           <li key={h}>
-            <strong>{harnessLabel(h)}</strong>
-            <code>{all[h] ? joinArgs(all[h].command) : "Built in"}</code>
+            <strong>{harnessLabel(h, plugins)}</strong>
+            <code>{desc}</code>
             {found[h] ? <StatusBadge status="succeeded">Installed</StatusBadge> : <StatusBadge status="failed">Not found</StatusBadge>}
             {h === config.default_harness ? (
               <span className="muted">Default</span>
@@ -61,16 +68,17 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
               </>
             )}
           </li>
-        ))}
+          );
+        })}
       </ul>
-      {builtInPi(config, "pi") && (
+      {builtInPi(config, "pi", plugins) && (
         <>
           <h3>Models for Pi</h3>
           <p className="muted">Workflows ask for models by these names. Give the Pi model to use for each, such as openrouter/auto-code@low for haiku. Blank uses Pi's default.</p>
           <div className="decision-fields">
-            {["haiku", "sonnet", "opus"].map((m) => (
+            {piShorthands.map((m) => (
               <Labelled key={m} label={m}>
-                <ModelInput choices={routers} className="mono" value={models[m] ?? ""} onChange={(e) => setModels({ ...models, [m]: e.target.value })} placeholder="Pi's default" />
+                <ModelInput choices={piModels} className="mono" value={models[m] ?? ""} onChange={(e) => setModels({ ...models, [m]: e.target.value })} placeholder="Pi's default" />
               </Labelled>
             ))}
           </div>
@@ -130,7 +138,7 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
   );
 }
 
-function Ladder({ config, save }: { config: Config; save: (c: Partial<Config>) => Promise<boolean> }) {
+function Ladder({ config, plugins, save }: { config: Config; plugins?: HarnessPlugin[]; save: (c: Partial<Config>) => Promise<boolean> }) {
   const [rows, setRows] = useState(config.ladder ?? []);
   const changed = JSON.stringify(rows) !== JSON.stringify(config.ladder ?? []);
   const set = (i: number, c: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...c } : r)));
@@ -149,13 +157,13 @@ function Ladder({ config, save }: { config: Config; save: (c: Partial<Config>) =
         {rows.map((r, i) => (
           <li key={i}>
             <select aria-label={`Rung ${i + 1} harness`} value={r.harness} onChange={(e) => set(i, { harness: e.target.value })}>
-              {harnessNames(config, r.harness).map((h) => (
+              {harnessNames(config, r.harness, plugins).map((h) => (
                 <option key={h} value={h}>
-                  {harnessLabel(h)}
+                  {harnessLabel(h, plugins)}
                 </option>
               ))}
             </select>
-            <ModelInput choices={modelChoices(config, r.harness).filter((c) => c.value !== ladderModel)} aria-label={`Rung ${i + 1} model`} value={r.model} onChange={(e) => set(i, { model: e.target.value })} />
+            <ModelInput choices={modelChoices(config, r.harness, plugins).filter((c) => c.value !== ladderModel)} aria-label={`Rung ${i + 1} model`} value={r.model} onChange={(e) => set(i, { model: e.target.value })} />
             <Button kind="quiet" icon={ArrowUp} aria-label={`Move rung ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} />
             <Button kind="quiet" icon={ArrowDown} aria-label={`Move rung ${i + 1} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)} />
             <Button kind="quiet" icon={Trash2} aria-label={`Remove rung ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} />
@@ -223,20 +231,20 @@ export function SettingsPage() {
           <input value={form.projects_dir} onChange={(e) => edit({ projects_dir: e.target.value })} spellCheck={false} />
         </Labelled>
         <Labelled label="Default model" help="For steps that do not name one. Leave empty to use the harness's own default.">
-          <ModelInput choices={modelChoices(saved, saved.default_harness)} value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} />
+          <ModelInput choices={modelChoices(saved, saved.default_harness, settings.data?.plugins)} value={form.default_model} onChange={(e) => edit({ default_model: e.target.value })} />
         </Labelled>
         <Labelled label="Yolo decision harness" help="Who decides handoffs and answers questions in Yolo mode.">
           <select value={form.decision_harness} onChange={(e) => edit({ decision_harness: e.target.value })}>
             <option value="">{form.decision_model ? "The default harness" : "Same as the step"}</option>
-            {harnessNames(saved).map((h) => (
+            {harnessNames(saved, undefined, settings.data?.plugins).map((h) => (
               <option key={h} value={h}>
-                {harnessLabel(h)}
+                {harnessLabel(h, settings.data?.plugins)}
               </option>
             ))}
           </select>
         </Labelled>
         <Labelled label="Yolo decision model" help="A cheap model is usually enough. Leave both empty to use each step's own agent.">
-          <ModelInput choices={modelChoices(saved, form.decision_harness || saved.default_harness)} value={form.decision_model} onChange={(e) => edit({ decision_model: e.target.value })} />
+          <ModelInput choices={modelChoices(saved, form.decision_harness || saved.default_harness, settings.data?.plugins)} value={form.decision_model} onChange={(e) => edit({ decision_model: e.target.value })} />
         </Labelled>
         <Labelled label="Agents at once" help="Extra agents wait for a free place.">
           <input type="number" min={1} max={16} value={form.max_parallel} onChange={(e) => edit({ max_parallel: Number(e.target.value) })} />
@@ -306,9 +314,9 @@ export function SettingsPage() {
 
       <ClaudeUsagePanel />
 
-      <Ladder config={saved} save={save} />
+      <Ladder config={saved} plugins={settings.data.plugins} save={save} />
 
-      <Harnesses config={saved} found={settings.data.found} save={save} />
+      <Harnesses config={saved} found={settings.data.found} plugins={settings.data.plugins} save={save} />
       <p className="muted">Data is kept in {tilde(settings.data.home)}</p>
 
       {adding && (

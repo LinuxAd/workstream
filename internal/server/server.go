@@ -668,7 +668,7 @@ func (s *Server) open(w workspace.Workspace, r *http.Request) (any, error) {
 			if !sessionPattern.MatchString(session) {
 				return nil, errors.New("bad session id")
 			}
-			if argv = harness.TakeOver(h, session); argv == nil {
+			if argv = s.harnessRegistry(s.Config.Get()).TakeOver(h, session); argv == nil {
 				return nil, fmt.Errorf("%s sessions cannot be taken over", h)
 			}
 			raw, err := s.Engine.Get(r.PathValue("run"))
@@ -842,11 +842,11 @@ func (s *Server) ResolveAgent(name, model string) (string, string) {
 }
 
 // IsFree reports whether an agent, as ResolveAgent names it, runs a free model.
-// Only the built-in Pi is known to.
+// Only plugins declaring supports_free (such as built-in Pi) are known to.
 func (s *Server) IsFree(name, model string) bool {
 	c := s.Config.Get()
-	_, custom := c.Harnesses[name]
-	return name == "pi" && !custom && harness.Pi{Models: c.PiModels}.Free(model)
+	p, ok := s.harnessRegistry(c).Get(name)
+	return ok && p.SupportsFree && (p.Kind == "pi" || (p.Kind == "command" && p.Name == "pi")) && harness.Pi{Models: c.PiModels}.Free(model)
 }
 
 // Harness finds a harness by name. An empty name means the default. The
@@ -863,37 +863,39 @@ func (s *Server) Harness(name string) (harness.Harness, error) {
 	return h, err
 }
 
+func (s *Server) harnessRegistry(c config.Config) *harness.Registry {
+	var home string
+	if s.Config != nil {
+		home = s.Config.Home
+	}
+	reg, err := harness.Load(home)
+	if err != nil {
+		reg = harness.Builtins()
+	}
+	commands := make(map[string][]string, len(c.Harnesses))
+	for name, h := range c.Harnesses {
+		commands[name] = h.Command
+	}
+	return reg.WithCommands(commands)
+}
+
 func (s *Server) findHarness(c config.Config, name string) (harness.Harness, error) {
-	if name == "claude" {
-		bin, err := findClaude()
-		if err != nil {
-			return nil, err
-		}
-		return harness.Claude{Bin: bin, Hooks: c.ClaudeHooks, OnRateLimit: s.recordClaudeUsage}, nil
-	}
-	h, ok := c.Harnesses[name]
-	if !ok && name == "pi" {
-		bin, err := findPi()
-		if err != nil {
-			return nil, err
-		}
-		return harness.Pi{Bin: bin, Models: c.PiModels, FreeModels: c.FreeModels}, nil
-	}
+	reg := s.harnessRegistry(c)
+	p, ok := reg.Get(name)
 	if !ok {
 		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)
 	}
-	if name == "pi" {
-		return harness.PiCommand{Argv: h.Command}, nil
-	}
-	return harness.Command{Argv: h.Command}, nil
+	return reg.Resolve(p, harness.ResolveOptions{
+		Find:        find,
+		ClaudeHooks: c.ClaudeHooks,
+		OnRateLimit: s.recordClaudeUsage,
+		PiModels:    c.PiModels,
+		FreeModels:  c.FreeModels,
+	})
 }
 
 func findClaude() (string, error) {
 	return find("claude", "Claude Code is not installed, or is not on the PATH")
-}
-
-func findPi() (string, error) {
-	return find("pi", "Pi is not installed, or is not on the PATH")
 }
 
 // find looks for a program on the PATH, then where installers usually put it.
@@ -962,17 +964,32 @@ func (s *Server) checkClaudeUsage(r *http.Request) (any, error) {
 
 func (s *Server) settings(*http.Request) (any, error) {
 	c := s.Config.Get()
+	reg := s.harnessRegistry(c)
+	plugins := reg.Plugins()
 	found := map[string]bool{}
-	_, err := findClaude()
-	found["claude"] = err == nil
-	_, err = findPi()
-	found["pi"] = err == nil
-	for name, h := range c.Harnesses {
-		_, err := exec.LookPath(h.Command[0])
-		found[name] = err == nil
+	for _, p := range plugins {
+		bin := p.Executable()
+		if bin == "" {
+			found[p.Name] = false
+			continue
+		}
+		if p.Source == "config" {
+			_, err := exec.LookPath(bin)
+			found[p.Name] = err == nil
+		} else {
+			_, err := find(bin, p.Missing)
+			found[p.Name] = err == nil
+		}
 	}
-	_, err = findHerdr()
-	return map[string]any{"config": c, "home": s.Config.Home, "found": found, "herdr": err == nil, "projects_path": config.Expand(c.ProjectsDir)}, nil
+	_, err := findHerdr()
+	return map[string]any{
+		"config":        c,
+		"home":          s.Config.Home,
+		"found":         found,
+		"plugins":       plugins,
+		"herdr":         err == nil,
+		"projects_path": config.Expand(c.ProjectsDir),
+	}, nil
 }
 
 func (s *Server) saveSettings(r *http.Request) (any, error) {

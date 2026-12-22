@@ -54,7 +54,8 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const full = w.steps.filter((s) => (s.permissions ?? w.defaults.permissions) === "full" && s.type === "agent");
 
   const usual = w.defaults.harness || settings.config.default_harness;
-  const harnesses = harnessNames(settings.config);
+  const plugins = settings.plugins;
+  const harnesses = harnessNames(settings.config, undefined, plugins);
   const [harness, setHarness] = useState(() => {
     const before = previous?.workflow.defaults.harness ?? "";
     return before !== w.defaults.harness && harnesses.includes(before) ? before : "";
@@ -70,7 +71,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [launchModel, setLaunchModel] = useState(previous?.launch_agent?.model ?? "");
   const defaultLaunchHarness = harness || usual || "claude";
   const selectedLaunchHarness = launchHarness || defaultLaunchHarness;
-  const launchUsesModel = commandUsesModel(settings.config, selectedLaunchHarness);
+  const launchUsesModel = commandUsesModel(settings.config, selectedLaunchHarness, plugins);
   const effectiveLaunchModel = launchUsesModel ? launchModel.trim() : "";
   const launchAgent = orchestrator && (launchHarness || effectiveLaunchModel)
     ? { harness: selectedLaunchHarness, model: effectiveLaunchModel }
@@ -79,12 +80,12 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
   const unlimited = agents.filter((s) => {
     const limit = s.permissions ?? w.defaults.permissions ?? "";
-    return !s.harness && ["read", "edit"].includes(limit) && !enforces(settings.config, harness || usual, limit);
+    return !s.harness && ["read", "edit"].includes(limit) && !enforces(settings.config, harness || usual, limit, plugins);
   });
 
   const cautions = [
-    unlimited.length > 0 && `${harnessLabel(harness || usual)} does not enforce the permissions of these steps. They can do anything, though the workflow limits them: ${unlimited.map((s) => s.name).join(", ")}.`,
-    fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessLabel(s.harness!)})`).join(", ")}.`,
+    unlimited.length > 0 && `${harnessLabel(harness || usual, plugins)} does not enforce the permissions of these steps. They can do anything, though the workflow limits them: ${unlimited.map((s) => s.name).join(", ")}.`,
+    fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessLabel(s.harness!, plugins)})`).join(", ")}.`,
   ].filter(Boolean);
 
   const start = () =>
@@ -143,19 +144,19 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
                   setModel("");
                 }}
               >
-                <option value="">Default ({harnessLabel(usual)})</option>
+                <option value="">Default ({harnessLabel(usual, plugins)})</option>
                 {harnesses
                   .filter((h) => h !== usual)
                   .map((h) => (
                     <option key={h} value={h} disabled={!settings.found[h]}>
-                      {harnessLabel(h)}
+                      {harnessLabel(h, plugins)}
                       {settings.found[h] ? "" : " (not installed)"}
                     </option>
                   ))}
               </select>
             </Labelled>
-            <Labelled label="Model" help={`${modelHelp(settings.config, harness || usual, (!harness || harness === usual) ? w.defaults.model : undefined)} Steps with their own model keep it.`}>
-              <ModelInput choices={modelChoices(settings.config, harness || usual)} aria-label="Run model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={(!harness || harness === usual) && w.defaults.model ? w.defaults.model : "Harness default"} />
+            <Labelled label="Model" help={`${modelHelp(settings.config, harness || usual, (!harness || harness === usual) ? w.defaults.model : undefined, plugins)} Steps with their own model keep it.`}>
+              <ModelInput choices={modelChoices(settings.config, harness || usual, plugins)} aria-label="Run model" value={model} onChange={(e) => setModel(e.target.value)} placeholder={(!harness || harness === usual) && w.defaults.model ? w.defaults.model : "Harness default"} />
             </Labelled>
           </div>
         )}
@@ -164,18 +165,18 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
             <select value={launchHarness} onChange={(e) => {
               const next = e.target.value;
               setLaunchHarness(next);
-              if (!commandUsesModel(settings.config, next || defaultLaunchHarness)) setLaunchModel("");
+              if (!commandUsesModel(settings.config, next || defaultLaunchHarness, plugins)) setLaunchModel("");
             }}>
-              <option value="">No harness override (default: {harnessLabel(defaultLaunchHarness)})</option>
-              {harnessNames(settings.config, previous?.launch_agent?.harness).map((h) => (
+              <option value="">No harness override (default: {harnessLabel(defaultLaunchHarness, plugins)})</option>
+              {harnessNames(settings.config, previous?.launch_agent?.harness, plugins).map((h) => (
                 <option key={h} value={h} disabled={!settings.found[h] && h !== launchHarness}>
-                  {harnessLabel(h)}{settings.found[h] ? "" : " (not installed)"}
+                  {harnessLabel(h, plugins)}{settings.found[h] ? "" : " (not installed)"}
                 </option>
               ))}
             </select>
           </Labelled>
-          {launchUsesModel && <Labelled label="Override model" help={modelHelp(settings.config, selectedLaunchHarness) + (!launchHarness ? " Entering a model also selects the displayed default harness." : "")}>
-            <ModelInput choices={modelChoices(settings.config, selectedLaunchHarness)} value={launchModel} onChange={(e) => setLaunchModel(e.target.value)} placeholder="Use harness default" />
+          {launchUsesModel && <Labelled label="Override model" help={modelHelp(settings.config, selectedLaunchHarness, undefined, plugins) + (!launchHarness ? " Entering a model also selects the displayed default harness." : "")}>
+            <ModelInput choices={modelChoices(settings.config, selectedLaunchHarness, plugins)} value={launchModel} onChange={(e) => setLaunchModel(e.target.value)} placeholder="Use harness default" />
           </Labelled>}
         </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}

@@ -1,0 +1,26 @@
+name: pi
+label: Pi
+kind: pi
+bin: pi
+missing: Pi is not installed, or is not on the PATH
+take_over: [pi, --session, "{{session}}"]
+resumes: true
+permissions: read
+supports_free: true
+shorthands: [haiku, sonnet, opus]
+efforts: [low, medium, high, xhigh, max]
+models:
+  - value: openrouter/auto-code
+    label: Picks a model each turn, tuned for coding
+  - value: openrouter/auto-code@low
+    label: Auto Code, preferring cheaper models
+  - value: openrouter/auto-code@medium
+    label: Auto Code, balancing cost and capability
+  - value: openrouter/auto-code@high
+    label: Auto Code, preferring stronger models
+  - value: openrouter/auto
+    label: Picks a model each turn, for general work
+  - value: openrouter/pareto-code
+    label: Cheapest of the top-scoring coding models
+  - value: openrouter/free
+    label: A random free model. No cost, variable quality

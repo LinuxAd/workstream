@@ -1,24 +1,36 @@
-import type { AgentChoice, AgentEvent, Attempt, Config, Run, StepDef, StepState, Workflow } from "./api";
+import type { AgentChoice, AgentEvent, Attempt, Config, HarnessPlugin, Run, StepDef, StepState, Workflow } from "./api";
 
 type HarnessConfig = Partial<Pick<Config, "harnesses" | "default_harness" | "default_model">>;
 
 export const builtins = ["claude", "pi"];
 
 const labels: Record<string, string> = { claude: "Claude Code", pi: "Pi" };
+const defaultEfforts = ["low", "medium", "high", "xhigh", "max"];
 
-export const harnessLabel = (name: string) => labels[name] ?? name;
-
-/** Harnesses offered by Settings, plus a historical name that is no longer configured. */
-export function harnessNames(config: HarnessConfig, current?: string): string[] {
-  return [...new Set([...(current ? [current] : []), ...builtins, ...Object.keys(config.harnesses ?? {})])];
+function findPlugin(plugins: HarnessPlugin[] | undefined, name: string): HarnessPlugin | undefined {
+  return Array.isArray(plugins) ? plugins.find((p) => p.name === name) : undefined;
 }
 
-function hasModelPlaceholder(config: HarnessConfig, name: string): boolean {
-  return !!config.harnesses?.[name]?.command.some((arg) => arg.includes("{{model}}"));
+export const harnessLabel = (name: string, plugins?: HarnessPlugin[]) =>
+  findPlugin(plugins, name)?.label ?? labels[name] ?? name;
+
+/** Harnesses offered by Settings, plus a historical name that is no longer configured. */
+export function harnessNames(config: HarnessConfig, current?: string, plugins?: HarnessPlugin[]): string[] {
+  const fromPlugins = plugins?.map((p) => p.name) ?? builtins;
+  return [...new Set([...(current ? [current] : []), ...fromPlugins, ...Object.keys(config.harnesses ?? {})])];
+}
+
+function hasModelPlaceholder(config: HarnessConfig, name: string, plugins?: HarnessPlugin[]): boolean {
+  const cmd = config.harnesses?.[name]?.command ?? findPlugin(plugins, name)?.command;
+  return !!cmd?.some((arg) => arg.includes("{{model}}"));
 }
 
 /** A command called "pi" in Settings replaces the built-in Pi. */
-export const builtInPi = (config: HarnessConfig, name: string) => name === "pi" && !config.harnesses?.pi;
+export const builtInPi = (config: HarnessConfig, name: string, plugins?: HarnessPlugin[]) => {
+  const p = findPlugin(plugins, name);
+  if (p) return p.kind === "pi" && !config.harnesses?.[name];
+  return name === "pi" && !config.harnesses?.pi;
+};
 
 /** The agent settings a continuation starts with, matching the engine's precedence. */
 export function continuationChoice(
@@ -57,13 +69,21 @@ export function modelSummary({ model, models = [] }: Pick<Attempt, "model" | "mo
 export const pastDecisions = (attempts: Attempt[]) =>
   attempts.filter((a) => a.message || (a.reason === "yolo" && a.models && a.status !== "running"));
 
-/** Claude and Pi accept a model directly; other commands need a placeholder. */
-export function commandUsesModel(config: HarnessConfig, name: string): boolean {
-  return name === "claude" || name === "pi" || hasModelPlaceholder(config, name);
+/** Claude, Pi, and commands with {{model}} accept a model. */
+export function commandUsesModel(config: HarnessConfig, name: string, plugins?: HarnessPlugin[]): boolean {
+  const p = findPlugin(plugins, name);
+  if (p && (p.kind === "claude" || p.kind === "pi")) return true;
+  return name === "claude" || name === "pi" || hasModelPlaceholder(config, name, plugins);
 }
 
 /** Whether a harness keeps a step to its "read" or "edit" permissions. */
-export function enforces(config: HarnessConfig, name: string, permissions: string): boolean {
+export function enforces(config: HarnessConfig, name: string, permissions: string, plugins?: HarnessPlugin[]): boolean {
+  const p = findPlugin(plugins, name);
+  if (p) {
+    if (p.permissions === "all") return true;
+    if (p.permissions === "read") return permissions === "read";
+    return false;
+  }
   return name === "claude" || (builtInPi(config, name) && permissions === "read");
 }
 
@@ -74,9 +94,14 @@ export function structuredActivity(harness: string | undefined, session: boolean
   return harness === undefined && (session || !events.some((e) => e.kind === "text"));
 }
 
-/** Continues a recorded session in a terminal. Mirrors harness.TakeOver in Go. Attempts from before the harness was recorded were Claude's. */
-export function takeOverCommand(harness: string | undefined, session: string): string | undefined {
-  switch (harness ?? "claude") {
+/** Continues a recorded session in a terminal. Uses backend plugin metadata when available. Attempts from before the harness was recorded were Claude's. */
+export function takeOverCommand(harness: string | undefined, session: string, plugins?: HarnessPlugin[]): string | undefined {
+  const name = harness ?? "claude";
+  const p = findPlugin(plugins, name);
+  if (p?.take_over?.length) {
+    return p.take_over.map((part) => part.replaceAll("{{session}}", session)).join(" ");
+  }
+  switch (name) {
     case "claude": return `claude --resume ${session}`;
     case "pi": return `pi --session ${session}`;
   }
@@ -108,21 +133,33 @@ export const suggestedLadder: Required<AgentChoice>[] = [
   { harness: "claude", model: "sonnet" },
 ];
 
-/** Models to suggest for a harness. Only the built-in Pi is known to understand the routers. */
-export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models" | "ladder">>, harness: string): ModelChoice[] {
-  const shorthands = ["haiku", "sonnet", "opus"];
-  const ladder = config.ladder?.length ? [{ value: ladderModel, label: "Cheapest first, moving up when a step fails" }] : [];
-  if (!builtInPi(config, harness)) return [...ladder, ...shorthands.map((value) => ({ value }))];
-  const mapped = (m: string) => config.pi_models?.[m]?.trim();
-  return [...ladder, ...shorthands.map((value) => ({ value, label: mapped(value) ? `${mapped(value)}, from Settings` : "Pi's default" })), ...routers];
+/** Supported effort levels for a harness, preferring backend plugin metadata. */
+export function effortChoices(harness: string, plugins?: HarnessPlugin[]): string[] {
+  const p = findPlugin(plugins, harness);
+  if (p) return p.efforts ?? [];
+  return builtins.includes(harness) ? defaultEfforts : [];
 }
 
-export function modelHelp(config: HarnessConfig, name: string, workflowModel?: string): string {
-  if (!commandUsesModel(config, name)) return "This command has no {{model}} placeholder, so the model is ignored.";
+/** Models to suggest for a harness. Uses backend plugin metadata when available. */
+export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models" | "ladder">>, harness: string, plugins?: HarnessPlugin[]): ModelChoice[] {
+  const p = findPlugin(plugins, harness);
+  const shorthands = p ? (p.shorthands ?? []) : ["haiku", "sonnet", "opus"];
+  const ladder = config.ladder?.length ? [{ value: ladderModel, label: "Cheapest first, moving up when a step fails" }] : [];
+  if (!builtInPi(config, harness, plugins)) {
+    const extra = p?.models ?? [];
+    return [...ladder, ...shorthands.map((value) => ({ value })), ...extra];
+  }
+  const mapped = (m: string) => config.pi_models?.[m]?.trim();
+  const pluginModels = p?.models ?? routers;
+  return [...ladder, ...shorthands.map((value) => ({ value, label: mapped(value) ? `${mapped(value)}, from Settings` : "Pi's default" })), ...pluginModels];
+}
+
+export function modelHelp(config: HarnessConfig, name: string, workflowModel?: string, plugins?: HarnessPlugin[]): string {
+  if (!commandUsesModel(config, name, plugins)) return "This command has no {{model}} placeholder, so the model is ignored.";
   const how =
     name === "claude" ? ""
-    : builtInPi(config, name) ? "Choose an OpenRouter router to have a model picked for you, or name any Pi model. haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
-    : name === "pi" && !hasModelPlaceholder(config, name) ? "Passed to Pi with --model. "
+    : builtInPi(config, name, plugins) ? "Choose an OpenRouter router to have a model picked for you, or name any Pi model. haiku, sonnet and opus use the Pi model set for them in Settings, or Pi's default if there is none. Any other name is passed to Pi with --model. "
+    : name === "pi" && !hasModelPlaceholder(config, name, plugins) ? "Passed to Pi with --model. "
     : "Passed to the command through {{model}}. ";
   const fallback = workflowModel ? `the workflow default (${workflowModel})` : name === config.default_harness && config.default_model ? "the model default from Settings" : name === "pi" ? "Pi's own default" : "the harness default";
   return `${how}Leave blank to use ${fallback}.`;

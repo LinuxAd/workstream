@@ -104,15 +104,9 @@ type Harness interface {
 
 // TakeOver is the command that continues a recorded session in a terminal,
 // or nil for a harness that cannot. web/src/lib/harness.ts builds the same
-// commands for the copy button.
+// commands from backend plugin metadata for the copy button.
 func TakeOver(name, session string) []string {
-	switch name {
-	case "claude":
-		return []string{"claude", "--resume", session}
-	case "pi":
-		return []string{"pi", "--session", session}
-	}
-	return nil
+	return Builtins().TakeOver(name, session)
 }
 
 const maxRecord = 1024 * 1024
@@ -269,6 +263,7 @@ func (c Command) Run(ctx context.Context, req Request, emit func(Event)) (Result
 			stdin = ""
 		}
 		a = strings.ReplaceAll(a, "{{model}}", req.Model)
+		a = strings.ReplaceAll(a, "{{effort}}", req.Effort)
 		argv[i] = strings.ReplaceAll(a, "{{prompt}}", prompt)
 	}
 	out := OutputTail{Limit: 256 * 1024}

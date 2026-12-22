@@ -1,0 +1,10 @@
+name: claude
+label: Claude Code
+kind: claude
+bin: claude
+missing: Claude Code is not installed, or is not on the PATH
+take_over: [claude, --resume, "{{session}}"]
+resumes: true
+permissions: all
+shorthands: [haiku, sonnet, opus]
+efforts: [low, medium, high, xhigh, max]

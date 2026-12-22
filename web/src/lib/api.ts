@@ -280,10 +280,29 @@ export interface ClaudeUsageResponse {
   usage: ClaudeUsage | null;
 }
 
+export interface HarnessPlugin {
+  name: string;
+  label?: string;
+  kind?: string;
+  bin?: string;
+  missing?: string;
+  command?: string[];
+  take_over?: string[];
+  resumes?: boolean;
+  permissions?: string;
+  shorthands?: string[];
+  models?: { value: string; label?: string }[];
+  efforts?: string[];
+  supports_free?: boolean;
+  builtin: boolean;
+  source?: string;
+}
+
 export interface Settings {
   config: Config;
   home: string;
   found: Record<string, boolean>;
+  plugins?: HarnessPlugin[];
   herdr: boolean;
   projects_path: string;
 }
