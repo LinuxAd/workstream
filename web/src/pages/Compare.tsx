@@ -5,7 +5,7 @@ import { ModelInput } from "../components/ModelInput";
 import { type Repo, RepoPicker } from "../components/RepoPicker";
 import { AutoTextarea, Button, Labelled, PageFailure, StatusBadge } from "../components/ui";
 import { type AgentChoice, type Comparison, type ComparisonSummary, get, post, type Settings } from "../lib/api";
-import { ago, duration, money, tilde } from "../lib/format";
+import { ago, duration, money, plural, tilde } from "../lib/format";
 import { harnessLabel, harnessNames, modelChoices } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 
@@ -83,7 +83,7 @@ function CompareForm({ settings, repos }: { settings: Settings; repos: Repo[] })
           <AutoTextarea value={task} onChange={(e) => setTask(e.target.value)} autoFocus />
         </Labelled>
         <RepoPicker repos={repos} value={repo} onChange={setRepo} />
-        <Labelled label="Check command" help="Optional: run in each copy afterwards, to say whether the work passes, such as make test.">
+        <Labelled label="Check command" help="Optional: run in each copy afterwards, to say whether the work passes, such as make test. Try it first: if it cannot run on this computer, every model fails.">
           <input value={check} onChange={(e) => setCheck(e.target.value)} spellCheck={false} />
         </Labelled>
         {rows.map((r, i) => (
@@ -196,7 +196,7 @@ export function ComparisonPage() {
                 <td>{c.seconds ? duration(new Date(0).toISOString(), new Date(c.seconds * 1000).toISOString()) : ""}</td>
                 <td>{c.tokens.toLocaleString("en-GB")}</td>
                 <td>{c.turns || ""}</td>
-                <td>{c.files === null ? "" : `${c.files} files, +${c.added} −${c.deleted}`}</td>
+                <td>{c.files === null ? "" : `${plural(c.files, "file")}, +${c.added} −${c.deleted}`}</td>
                 <td>
                   <Button
                     kind={c.winner ? "primary" : undefined}

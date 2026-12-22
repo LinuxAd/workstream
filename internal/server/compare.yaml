@@ -26,7 +26,8 @@ steps:
       {{inputs.task}}
 
       Follow the repo's own instructions (such as AGENTS.md), but do not commit or push: the changes are
-      compared as they are left in this folder. Do not touch files outside it.
+      compared as they are left in this folder. Do not touch files outside it, or
+      install anything outside it: other agents share this machine, and their results must not depend on yours.
 
   - id: check
     name: Check
