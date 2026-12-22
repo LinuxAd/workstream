@@ -22,7 +22,7 @@ export const builtInPi = (config: HarnessConfig, name: string) => name === "pi" 
 
 /** The agent settings a continuation starts with, matching the engine's precedence. */
 export function continuationChoice(
-  current: Pick<Attempt, "harness" | "model"> | undefined,
+  current: Pick<Attempt, "harness" | "model" | "rungs"> | undefined,
   state: Pick<StepState, "agent_override">,
   run: Pick<Run, "agent_override" | "launch_agent"> & { workflow: Pick<Workflow, "defaults"> },
   def: Pick<StepDef, "harness" | "model">,
@@ -30,7 +30,10 @@ export function continuationChoice(
   const override = state.agent_override ?? run.agent_override ?? run.launch_agent;
   return {
     harness: current?.harness ?? override?.harness ?? def.harness ?? run.workflow.defaults.harness ?? "",
-    model: current?.harness
+    // A ladder attempt stays on the ladder unless another model is chosen.
+    model: current?.rungs
+      ? ladderModel
+      : current?.harness
       ? (current.model ?? "")
       : override
         ? (override.model ?? "")
@@ -95,12 +98,23 @@ export const routers: ModelChoice[] = [
   { value: "openrouter/free", label: "A random free model. No cost, variable quality" },
 ];
 
+/** The model name that picks the agent from the ladder in Settings. */
+export const ladderModel = "ladder";
+
+export const suggestedLadder: Required<AgentChoice>[] = [
+  { harness: "pi", model: "openrouter/free" },
+  { harness: "pi", model: "openrouter/auto-code@low" },
+  { harness: "pi", model: "openrouter/auto-code@medium" },
+  { harness: "claude", model: "sonnet" },
+];
+
 /** Models to suggest for a harness. Only the built-in Pi is known to understand the routers. */
-export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models">>, harness: string): ModelChoice[] {
+export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models" | "ladder">>, harness: string): ModelChoice[] {
   const shorthands = ["haiku", "sonnet", "opus"];
-  if (!builtInPi(config, harness)) return shorthands.map((value) => ({ value }));
+  const ladder = config.ladder?.length ? [{ value: ladderModel, label: "Cheapest first, moving up when a step fails" }] : [];
+  if (!builtInPi(config, harness)) return [...ladder, ...shorthands.map((value) => ({ value }))];
   const mapped = (m: string) => config.pi_models?.[m]?.trim();
-  return [...shorthands.map((value) => ({ value, label: mapped(value) ? `${mapped(value)}, from Settings` : "Pi's default" })), ...routers];
+  return [...ladder, ...shorthands.map((value) => ({ value, label: mapped(value) ? `${mapped(value)}, from Settings` : "Pi's default" })), ...routers];
 }
 
 export function modelHelp(config: HarnessConfig, name: string, workflowModel?: string): string {

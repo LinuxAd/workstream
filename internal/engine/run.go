@@ -67,9 +67,11 @@ type Step struct {
 	// stepped in or the step last passed.
 	Loops int `json:"loops,omitempty"`
 	// YoloDecisions bounds automated review and question loops, including resets.
-	YoloDecisions int       `json:"yolo_decisions,omitempty"`
-	DecidedBy     string    `json:"decided_by,omitempty"`
-	Attempts      []Attempt `json:"attempts"`
+	YoloDecisions int    `json:"yolo_decisions,omitempty"`
+	DecidedBy     string `json:"decided_by,omitempty"`
+	// Rung is the step's place on the model ladder, counted from 0.
+	Rung     int       `json:"rung,omitempty"`
+	Attempts []Attempt `json:"attempts"`
 	// Next is the follow-up to open the next attempt with, if any.
 	Next *FollowUp `json:"next,omitempty"`
 	// AgentOverride takes precedence over the run-wide choice for this step.
@@ -80,6 +82,8 @@ type Step struct {
 type FollowUp struct {
 	Reason  string `json:"reason"`
 	Message string `json:"message"`
+	// Climbed starts a new conversation: the step has moved up the ladder.
+	Climbed bool `json:"climbed,omitempty"`
 }
 
 // AgentChoice is a persisted harness and model selection. An empty Model asks
@@ -89,8 +93,12 @@ type AgentChoice struct {
 	Model   string `json:"model,omitempty"`
 }
 
+// LadderModel is the model name that picks the agent from the model ladder.
+const LadderModel = "ladder"
+
 const (
 	ReasonStart    = "start"
+	ReasonEscalate = "escalate" // the agent failed, so the next rung takes over
 	ReasonFeedback = "feedback" // a person asked for changes
 	ReasonAnswer   = "answer"   // a person answered the agent's question
 	ReasonCheck    = "check"    // a later step failed
@@ -99,10 +107,13 @@ const (
 )
 
 type Attempt struct {
-	Reason     string     `json:"reason"`
-	Harness    string     `json:"harness,omitempty"`
-	Model      string     `json:"model,omitempty"`  // as requested
-	Models     []string   `json:"models,omitempty"` // those that answered, as the harness reports them
+	Reason  string   `json:"reason"`
+	Harness string   `json:"harness,omitempty"`
+	Model   string   `json:"model,omitempty"`  // as requested
+	Models  []string `json:"models,omitempty"` // those that answered, as the harness reports them
+	// Rung (from 1) of Rungs, for attempts made on the model ladder.
+	Rung       int        `json:"rung,omitempty"`
+	Rungs      int        `json:"rungs,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	Prompt     string     `json:"prompt,omitempty"`
 	Status     Status     `json:"status"`
@@ -136,8 +147,9 @@ func (s *Step) session() string {
 
 // sessionFor returns a session only if it belongs to the selected harness and
 // no intervening attempt belongs to another one. Unknown legacy ownership stops
-// the search rather than risking a resume of the wrong conversation.
-func (r *Run) sessionFor(def *workflow.Step, s *Step, harness string) string {
+// the search rather than risking a resume of the wrong conversation. A ladder
+// attempt (rung above 0) also never reaches back to another rung's session.
+func (r *Run) sessionFor(def *workflow.Step, s *Step, harness string, rung int) string {
 	legacy := def.Harness
 	if legacy == "" {
 		legacy = r.Workflow.Defaults.Harness
@@ -151,7 +163,7 @@ func (r *Run) sessionFor(def *workflow.Step, s *Step, harness string) string {
 		if owner == "" {
 			owner = legacy
 		}
-		if owner == "" || owner != harness {
+		if owner == "" || owner != harness || rung > 0 && a.Rung != rung {
 			return ""
 		}
 		if a.SessionID != "" {

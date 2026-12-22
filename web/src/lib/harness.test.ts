@@ -10,6 +10,7 @@ const config: Config = {
   default_model: "sonnet",
   decision_harness: "",
   decision_model: "",
+  ladder: null,
   max_parallel: 4,
   notifications: false,
   claude_hooks: false,
@@ -184,5 +185,21 @@ describe("pastDecisions", () => {
 
   it("leaves out a decision still being made, and attempts with nothing to show", () => {
     expect(pastDecisions([{ ...attempt, status: "running", reason: "yolo", models: ["a/one"] }, { ...attempt, reason: "approved" }])).toEqual([]);
+  });
+});
+
+describe("model ladder", () => {
+  const ladder = [{ harness: "claude", model: "sonnet" }];
+
+  it("is offered for any harness only once it has rungs", () => {
+    expect(modelChoices(config, "claude").map((c) => c.value)).not.toContain("ladder");
+    for (const harness of ["claude", "pi", "other"]) {
+      expect(modelChoices({ ...config, ladder }, harness)[0].value).toBe("ladder");
+    }
+  });
+
+  it("is kept when continuing a ladder attempt", () => {
+    expect(continuationChoice({ harness: "pi", model: "openrouter/free", rungs: 2 }, {}, { workflow: { defaults: {} } }, {}))
+      .toEqual({ harness: "pi", model: "ladder" });
   });
 });

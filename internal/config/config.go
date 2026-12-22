@@ -21,16 +21,18 @@ type Config struct {
 	DefaultHarness string `yaml:"default_harness" json:"default_harness"`
 	DefaultModel   string `yaml:"default_model" json:"default_model"`
 	// Who makes Yolo decisions. Both empty means each step's own agent.
-	DecisionHarness string             `yaml:"decision_harness,omitempty" json:"decision_harness"`
-	DecisionModel   string             `yaml:"decision_model,omitempty" json:"decision_model"`
-	MaxParallel     int                `yaml:"max_parallel" json:"max_parallel"`
-	Notifications   bool               `yaml:"notifications" json:"notifications"`
-	ClaudeHooks     bool               `yaml:"claude_hooks" json:"claude_hooks"`
-	Telemetry       bool               `yaml:"telemetry" json:"telemetry"`
-	LANPassword     string             `yaml:"lan_password,omitempty" json:"-"`
-	Sources         []Source           `yaml:"sources" json:"sources"`
-	PiModels        map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
-	Harnesses       map[string]Harness `yaml:"harnesses" json:"harnesses"`
+	DecisionHarness string `yaml:"decision_harness,omitempty" json:"decision_harness"`
+	DecisionModel   string `yaml:"decision_model,omitempty" json:"decision_model"`
+	// Ladder is what the model "ladder" means: agents to try, cheapest first.
+	Ladder        []Rung             `yaml:"ladder,omitempty" json:"ladder"`
+	MaxParallel   int                `yaml:"max_parallel" json:"max_parallel"`
+	Notifications bool               `yaml:"notifications" json:"notifications"`
+	ClaudeHooks   bool               `yaml:"claude_hooks" json:"claude_hooks"`
+	Telemetry     bool               `yaml:"telemetry" json:"telemetry"`
+	LANPassword   string             `yaml:"lan_password,omitempty" json:"-"`
+	Sources       []Source           `yaml:"sources" json:"sources"`
+	PiModels      map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
+	Harnesses     map[string]Harness `yaml:"harnesses" json:"harnesses"`
 }
 
 const (
@@ -43,6 +45,12 @@ type Source struct {
 	Name string `yaml:"name" json:"name"`
 	URL  string `yaml:"url,omitempty" json:"url,omitempty"`
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
+}
+
+// Rung is one step of the model ladder.
+type Rung struct {
+	Harness string `yaml:"harness" json:"harness"`
+	Model   string `yaml:"model" json:"model"`
 }
 
 type Harness struct {
@@ -148,6 +156,14 @@ func (c Config) check() error {
 	}
 	if _, ok := c.Harnesses[c.DecisionHarness]; !ok && c.DecisionHarness != "" && !Builtin(c.DecisionHarness) {
 		return fmt.Errorf("There is no harness called %q", c.DecisionHarness)
+	}
+	for _, r := range c.Ladder {
+		if _, ok := c.Harnesses[r.Harness]; !ok && !Builtin(r.Harness) {
+			return fmt.Errorf("The model ladder uses a harness that does not exist: %q", r.Harness)
+		}
+		if m := strings.TrimSpace(r.Model); m == "" || m == "ladder" {
+			return errors.New("Every rung of the model ladder needs a model other than \"ladder\"")
+		}
 	}
 	return nil
 }

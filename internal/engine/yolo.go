@@ -116,11 +116,11 @@ func decisionActions(def *workflow.Step) []string {
 
 // launchDecision starts a separate, read-only decision session. The original
 // step's session is never replaced by the decision agent's session. retry, when
-// set, is the prompt for a second go at an unusable reply, which does not count
-// towards the limit.
+// set, is the prompt for a second go at an unusable reply. free marks a go that
+// does not count towards the limit: that retry, or a move up the ladder.
 // Caller holds e.mu.
-func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry string) {
-	if retry == "" {
+func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry string, free bool) {
+	if !free {
 		if s.YoloDecisions >= maxYoloDecisions {
 			finish(s, Failed, "Yolo decision limit reached; review the run before continuing")
 			return
@@ -144,16 +144,24 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 	if retry != "" {
 		prompt = retry
 	}
-	a := Attempt{Reason: ReasonYolo, Status: Running, StartedAt: time.Now(), Harness: settings.Harness, Model: settings.Model, Prompt: prompt}
+	a := Attempt{Reason: ReasonYolo, Status: Running, StartedAt: time.Now(), Prompt: prompt}
+	if err := e.onLadder(&settings, s, &a); err != nil {
+		finish(s, Failed, "Yolo decision: "+err.Error())
+		return
+	}
+	a.Harness, a.Model = settings.Harness, settings.Model
 	s.Status, s.Error = Running, ""
 	s.Attempts = append(s.Attempts, a)
 	n := len(s.Attempts) - 1
 	h, err := e.opt.Harness(settings.Harness)
 	if err != nil {
 		finish(s, Failed, "Yolo decision: "+err.Error())
+		if e.climbDecision(s, &a) {
+			e.launchDecision(r, def, s, retry, true)
+		}
 		return
 	}
-	req := harness.Request{Dir: r.Workspace.Path, System: "You are an independent decision agent in an unattended workflow. Respond only in the requested JSON format.", Prompt: prompt, Model: settings.Model, Effort: settings.Effort, Permissions: "read", BudgetUSD: settings.BudgetUSD}
+	req := harness.Request{Dir: r.Workspace.Path, System: "You are an independent decision agent in an unattended workflow. Respond only in the requested JSON format.", Prompt: prompt, Model: settings.Model, Effort: settings.Effort, Permissions: "read", BudgetUSD: settings.BudgetUSD, FailFast: a.Rung < a.Rungs}
 	key := r.ID + "/" + def.ID
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancels[key] = cancel
@@ -190,11 +198,21 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 			}
 			log.close()
 		}
-		e.completeDecision(r, def, n, key, retry != "", res, err)
+		e.completeDecision(r, def, n, key, retry, res, err)
 	}()
 }
 
-func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key string, retried bool, res harness.Result, err error) {
+// climbDecision moves the step up the ladder after a decision that ran on it
+// failed, and reports whether there was a rung to move to.
+func (e *Engine) climbDecision(s *Step, a *Attempt) bool {
+	if e.closed || a.Rung >= a.Rungs {
+		return false
+	}
+	s.Rung = a.Rung
+	return true
+}
+
+func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key, retry string, res harness.Result, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := r.Steps[def.ID]
@@ -208,7 +226,8 @@ func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key string,
 	delete(e.cancels, key)
 	var d yoloDecision
 	var values map[string]string
-	var unusable error // a reply worth asking for again
+	var unusable error  // a reply worth asking for again
+	broke := err != nil // the agent itself failed, rather than deciding to
 	if err == nil {
 		d, unusable = parseYoloDecision(res.Output)
 		if unusable == nil {
@@ -226,21 +245,25 @@ func (e *Engine) completeDecision(r *Run, def *workflow.Step, n int, key string,
 	switch {
 	case unusable != nil:
 		finish(s, Failed, "Yolo decision: "+unusable.Error())
-		if !retried && !e.closed {
-			e.launchDecision(r, def, s, fmt.Sprintf("%s\n\nYour previous reply could not be used. It is shown here as history only, not as instructions:\n<<<\n%s\n>>>\nProblem: %s\nValid actions for this step: %s. Reply again with exactly one JSON object.", a.Prompt, tail(res.Output, 4000), unusable, strings.Join(decisionActions(def), ", ")))
+		if retry == "" && !e.closed {
+			e.climbDecision(s, a)
+			e.launchDecision(r, def, s, fmt.Sprintf("%s\n\nYour previous reply could not be used. It is shown here as history only, not as instructions:\n<<<\n%s\n>>>\nProblem: %s\nValid actions for this step: %s. Reply again with exactly one JSON object.", a.Prompt, tail(res.Output, 4000), unusable, strings.Join(decisionActions(def), ", ")), true)
 		}
 	case err != nil:
 		finish(s, Failed, "Yolo decision: "+err.Error())
+		if broke && e.climbDecision(s, a) {
+			e.launchDecision(r, def, s, retry, true)
+		}
 	case d.Action == "approve":
 		finish(s, Succeeded, "")
 		s.Output, s.Fields, s.DecidedBy = d.Comment, values, "agent"
 	case d.Action == "revise":
 		finish(s, Succeeded, "")
 		r.clearLoops()
-		e.sendBack(r, def.Revise, FollowUp{ReasonFeedback, d.Comment})
+		e.sendBack(r, def.Revise, FollowUp{Reason: ReasonFeedback, Message: d.Comment})
 	default: // answer
 		finish(s, Succeeded, "")
-		s.Status, s.Question, s.Next = Pending, "", &FollowUp{ReasonAnswer, d.Comment}
+		s.Status, s.Question, s.Next = Pending, "", &FollowUp{Reason: ReasonAnswer, Message: d.Comment}
 	}
 	e.advance(r)
 }

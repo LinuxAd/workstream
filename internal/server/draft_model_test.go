@@ -60,3 +60,23 @@ func TestDraftRejectsUnknownHarness(t *testing.T) {
 		t.Fatalf("unexpected error: %s", body)
 	}
 }
+
+func TestDraftUsesTheFirstRung(t *testing.T) {
+	h, _ := newServer(t)
+	settings := telemetrySettings(t, h)
+	settings.DefaultModel = "ladder"
+	in := map[string]string{"request": "Make a workflow"}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	if body := testAPI(t, h, "POST", "/api/draft", in, 400); !strings.Contains(string(body), "model ladder is empty") {
+		t.Fatalf("unexpected error: %s", body)
+	}
+	settings.Harnesses = map[string]config.Harness{
+		"rung": {Command: []string{"sh", "-c", `printf 'name: %s\nsteps: [{id: ok, type: handoff}]\n' "$1"`, "draft-test", "{{model}}"}},
+	}
+	settings.Ladder = []config.Rung{{Harness: "rung", Model: "cheap"}, {Harness: "rung", Model: "dear"}}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	draft := decodeAPI[struct{ YAML string }](t, testAPI(t, h, "POST", "/api/draft", in, 200))
+	if draft.YAML != "name: cheap\nsteps: [{id: ok, type: handoff}]\n" {
+		t.Fatalf("unexpected draft: %+v", draft)
+	}
+}

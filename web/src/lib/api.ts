@@ -105,6 +105,9 @@ export interface Attempt {
   harness?: string;
   model?: string;
   models?: string[];
+  /** Position (from 1) and length of the model ladder, on attempts made on it. */
+  rung?: number;
+  rungs?: number;
   message?: string;
   prompt?: string;
   status: Status;
@@ -229,6 +232,8 @@ export interface Config {
   default_model: string;
   decision_harness: string;
   decision_model: string;
+  /** What the model "ladder" means: agents to try, cheapest first. */
+  ladder: Required<AgentChoice>[] | null;
   max_parallel: number;
   notifications: boolean;
   claude_hooks: boolean;

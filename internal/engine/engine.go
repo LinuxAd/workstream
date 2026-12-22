@@ -54,9 +54,11 @@ type Options struct {
 	// DecisionAgent is the Settings choice for Yolo decisions. Nil, or both
 	// empty, means the step's own agent selection.
 	DecisionAgent func() (harness, model string)
-	MaxParallel   func() int
-	OnUpdate      func(Update)
-	Telemetry     *telemetry.Store
+	// Ladder is the Settings list behind the model "ladder", cheapest first.
+	Ladder      func() []AgentChoice
+	MaxParallel func() int
+	OnUpdate    func(Update)
+	Telemetry   *telemetry.Store
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -234,7 +236,7 @@ func (e *Engine) advance(r *Run) {
 			s := r.Steps[def.ID]
 			if r.Yolo && s.Status == Waiting && (def.Type == workflow.TypeHandoff || s.Question != "") {
 				changed = true
-				e.launchDecision(r, def, s, "")
+				e.launchDecision(r, def, s, "", false)
 				continue
 			}
 			if s.Status != Pending || !e.ready(r, def) {
@@ -247,7 +249,7 @@ func (e *Engine) advance(r *Run) {
 			case def.Type == workflow.TypeHandoff:
 				s.Status = Waiting
 				if r.Yolo {
-					e.launchDecision(r, def, s, "")
+					e.launchDecision(r, def, s, "", false)
 				} else {
 					asked[def.ID] = true
 				}
@@ -337,6 +339,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	s.Attempts = append(s.Attempts, a)
 	if err != nil {
 		finish(s, Failed, err.Error())
+		e.escalate(s)
 		return
 	}
 
@@ -686,9 +689,75 @@ func (e *Engine) agentSettings(r *Run, def *workflow.Step, s *Step) workflow.Age
 	return settings
 }
 
+// onLadder turns the model "ladder" into the step's rung, which supplies both
+// the harness and the model, and records the position on the attempt.
+func (e *Engine) onLadder(settings *workflow.AgentSettings, s *Step, a *Attempt) error {
+	if settings.Model != LadderModel {
+		return nil
+	}
+	var ladder []AgentChoice
+	if e.opt.Ladder != nil {
+		ladder = e.opt.Ladder()
+	}
+	if len(ladder) == 0 {
+		return errors.New("The model ladder is empty. Add models to it in Settings")
+	}
+	i := min(s.Rung, len(ladder)-1)
+	settings.Harness, settings.Model = ladder[i].Harness, ladder[i].Model
+	a.Rung, a.Rungs = i+1, len(ladder)
+	return nil
+}
+
+// climb moves a step one rung above the one its last agent attempt ran on, and
+// reports whether there was one to move to. Close must never cause a climb.
+func (e *Engine) climb(s *Step) bool {
+	for i := len(s.Attempts) - 1; i >= 0; i-- {
+		a := &s.Attempts[i]
+		if a.Reason == ReasonYolo {
+			continue
+		}
+		if e.closed || a.Rung >= a.Rungs {
+			return false
+		}
+		s.Rung = a.Rung // counted from 1, so this is the next one up
+		return true
+	}
+	return false
+}
+
+// escalate reopens a failed ladder attempt on the next rung. The new agent has
+// no conversation to carry on, so it is told again what the failed one was
+// asked to do.
+func (e *Engine) escalate(s *Step) bool {
+	if !e.climb(s) {
+		return false
+	}
+	failed := s.current()
+	msg := fmt.Sprintf("The previous agent (%s, %s) failed: %s", failed.Harness, failed.Model, tail(failed.Error, 4000))
+	for i := len(s.Attempts) - 1; i >= 0; i-- {
+		a := &s.Attempts[i]
+		if a.Reason == ReasonYolo || a.Reason == ReasonEscalate {
+			continue
+		}
+		switch {
+		case a.Reason == ReasonResume && a.Message != "":
+			msg += "\n\nIt had also been told:\n\n" + a.Message
+		case a.Reason != ReasonStart && a.Reason != ReasonResume:
+			msg += "\n\nIt had been asked this:\n\n" + FollowUp{Reason: a.Reason, Message: a.Message}.prompt()
+		}
+		break
+	}
+	s.Status, s.Next = Pending, &FollowUp{Reason: ReasonEscalate, Message: msg, Climbed: true}
+	return true
+}
+
 func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a *Attempt) (func(context.Context, func(harness.Event)) (harness.Result, error), error) {
 	settings := e.agentSettings(r, def, s)
+	err := e.onLadder(&settings, s, a)
 	a.Harness, a.Model = settings.Harness, settings.Model
+	if err != nil {
+		return nil, err
+	}
 	h, err := e.opt.Harness(settings.Harness)
 	if err != nil {
 		return nil, err
@@ -696,6 +765,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	req := harness.Request{
 		Dir: r.Workspace.Path, System: systemPrompt, Model: settings.Model, Effort: settings.Effort,
 		Permissions: settings.Permissions, BudgetUSD: settings.BudgetUSD, Integrations: settings.Integrations,
+		FailFast: a.Rung < a.Rungs,
 	}
 	start := r.startPrompt(def)
 	// What to send when the step has no conversation to carry on.
@@ -708,12 +778,15 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		req.Prompt = fresh
 		if def.Session != "" {
 			fromDef, from := r.Workflow.Step(def.Session), r.Steps[def.Session]
-			if session := r.sessionFor(fromDef, from, settings.Harness); h.Resumes() && session != "" {
+			if session := r.sessionFor(fromDef, from, settings.Harness, a.Rung); h.Resumes() && session != "" {
 				req.SessionID, req.Fork, req.Prompt = session, true, start
 			}
 		}
 	default:
-		session := r.sessionFor(def, s, settings.Harness)
+		session := ""
+		if !next.Climbed {
+			session = r.sessionFor(def, s, settings.Harness, a.Rung)
+		}
 		if h.Resumes() && session != "" {
 			req.SessionID, req.Prompt = session, next.prompt()
 			if next.Reason == ReasonResume {
@@ -863,13 +936,18 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 		if s.Loops < def.OnFail.Max {
 			e.opt.Telemetry.Count("check/retry")
 			s.Loops++
-			e.sendBack(r, def.OnFail.Retry, FollowUp{ReasonCheck, fmt.Sprintf(
+			e.sendBack(r, def.OnFail.Retry, FollowUp{Reason: ReasonCheck, Message: fmt.Sprintf(
 				"The later step %q failed (%s). This is fix %d of at most %d. Its output:\n\n%s",
-				def.Name, msg, s.Loops, def.OnFail.Max, tail(res.Output, 12000))})
+				def.Name, msg, s.Loops, def.OnFail.Max, tail(res.Output, 12000)),
+				Climbed: e.climb(r.Steps[def.OnFail.Retry])})
 			e.advance(r)
 			return
 		}
 		s.Error += fmt.Sprintf(". Sent back for fixes %d times"+loopsExhausted, s.Loops)
+	}
+	// A FAIL verdict is the judge doing its job, not a reason to replace it.
+	if def.Type == workflow.TypeAgent && !errors.Is(err, errCheck) {
+		e.escalate(s)
 	}
 	e.advance(r)
 }
@@ -962,7 +1040,7 @@ func (e *Engine) Revise(runID, stepID, feedback string) error {
 		now := time.Now()
 		s.Attempts = append(s.Attempts, Attempt{Reason: "revised", Message: feedback, Status: Succeeded, StartedAt: now, FinishedAt: &now})
 		r.clearLoops()
-		e.sendBack(r, def.Revise, FollowUp{ReasonFeedback, feedback})
+		e.sendBack(r, def.Revise, FollowUp{Reason: ReasonFeedback, Message: feedback})
 		return nil
 	})
 }
@@ -976,7 +1054,7 @@ func (e *Engine) Answer(runID, stepID, answer string) error {
 		if strings.TrimSpace(answer) == "" {
 			return errors.New("Write an answer")
 		}
-		s.Status, s.Question, s.Next = Pending, "", &FollowUp{ReasonAnswer, answer}
+		s.Status, s.Question, s.Next = Pending, "", &FollowUp{Reason: ReasonAnswer, Message: answer}
 		return nil
 	})
 }
@@ -1044,8 +1122,11 @@ func (e *Engine) rerun(runID, stepID string, keep bool, message string, opt *Con
 		r.clearLoops()
 		interrupted := s.Status != Succeeded
 		e.reset(r, stepID)
+		if !keep {
+			s.Rung = 0
+		}
 		if keep && def.Type == workflow.TypeAgent {
-			s.Next = &FollowUp{ReasonFeedback, message}
+			s.Next = &FollowUp{Reason: ReasonFeedback, Message: message}
 			if interrupted || strings.TrimSpace(message) == "" {
 				s.Next.Reason = ReasonResume
 			}

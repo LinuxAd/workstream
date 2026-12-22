@@ -56,6 +56,8 @@ type Request struct {
 	Integrations bool
 	SessionID    string // continue this session
 	Fork         bool   // continue a copy, leaving the original untouched
+	// FailFast gives up on a rate limit sooner, as another model can take over.
+	FailFast bool
 }
 
 type Result struct {

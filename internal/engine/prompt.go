@@ -129,6 +129,8 @@ func (f FollowUp) prompt() string {
 			"\n\nFiles may have changed since you last read them, including edits by the reviewer, so read them again first. Make the changes, then finish with a complete summary as before."
 	case ReasonAnswer:
 		return "Here is the answer to your question:\n\n" + f.Message + "\n\nCarry on and finish the step."
+	case ReasonEscalate:
+		return f.Message + "\n\nYou are taking the step over. Do not assume its work is right. Finish the step, and finish with a complete summary."
 	case ReasonCheck:
 		return f.Message + "\n\nFind the cause and fix it properly. Do not weaken the check to make it pass. Files may have changed since you last read them. Finish with a complete summary as before."
 	default:

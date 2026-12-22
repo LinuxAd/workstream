@@ -700,7 +700,16 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		kind = "revise"
 	}
 	defer func() { s.Telemetry.Count("draft/" + kind + "/" + outcome) }()
-	h, err := s.Harness(strings.TrimSpace(in.Harness))
+	name, model := s.ResolveAgent(strings.TrimSpace(in.Harness), strings.TrimSpace(in.Model))
+	if model == engine.LadderModel {
+		// Drafting is one short request, so it uses the cheapest rung.
+		ladder := s.Config.Get().Ladder
+		if len(ladder) == 0 {
+			return nil, errors.New("The model ladder is empty. Add models to it in Settings")
+		}
+		name, model = ladder[0].Harness, ladder[0].Model
+	}
+	h, err := s.Harness(name)
 	if err != nil {
 		return nil, err
 	}
@@ -715,7 +724,7 @@ func (s *Server) draft(r *http.Request) (any, error) {
 		task = "Here is an existing workflow:\n\n```yaml\n" + in.Current + "\n```\n\nChange it as follows, leaving everything else alone, comments included:\n\n" + in.Request
 	}
 	req := harness.Request{
-		Dir: dir, Permissions: "read", Model: strings.TrimSpace(in.Model),
+		Dir: dir, Permissions: "read", Model: model,
 		Prompt: "You write workflows for Workstream, an app that runs coding agents, shell commands and human handoffs as a graph of steps. This is the complete guide to the format:\n\n" +
 			workflow.Authoring + "\n\n---\n\n" + task +
 			"\n\nWrite prompts with enough detail for an agent that knows nothing else. Do not read or write any files. Reply with the complete YAML in one ```yaml block and nothing else.",

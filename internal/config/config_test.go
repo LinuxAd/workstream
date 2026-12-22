@@ -67,3 +67,24 @@ func TestUnknownDecisionHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLadder(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		rung Rung
+		ok   bool
+	}{
+		{Rung{"pi", "openrouter/free"}, true},
+		{Rung{"nope", "sonnet"}, false},
+		{Rung{"claude", " "}, false},
+		{Rung{"claude", "ladder"}, false},
+	} {
+		err := s.Update(func(c *Config) error { c.Ladder = []Rung{tc.rung}; return nil })
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v: err = %v", tc.rung, err)
+		}
+	}
+}

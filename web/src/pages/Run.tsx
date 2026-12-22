@@ -11,7 +11,7 @@ import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelle
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { duration, money, plural, stripAnsi, tilde, tokens } from "../lib/format";
-import { continuationChoice, enforces, harnessLabel, harnessNames, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
+import { continuationChoice, enforces, harnessLabel, harnessNames, ladderModel, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 type View = "step" | "changes" | "files";
@@ -312,6 +312,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
         <span className="muted" {...tip(agent && models.all ? `Models used: ${models.all}` : undefined)}>
           {duration(attempt.started_at, attempt.finished_at, now)}
           {agent && ` · ${attempt.harness ? harnessLabel(attempt.harness) : "legacy harness"}${attempt.harness ? ` · ${models.text}` : ""}`}
+          {attempt.rungs ? ` · rung ${attempt.rung} of ${attempt.rungs}` : ""}
           {attempt.turns ? ` · ${plural(attempt.turns, "turn")}` : ""}
           {used && (
             <>
@@ -325,7 +326,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           <select aria-label="Attempt" {...tip("This step ran more than once. Choose which attempt to look at")} value={index} onChange={(e) => setPinned(Number(e.target.value))}>
             {state.attempts.map((a, i) => (
               <option key={i} value={i}>
-                Attempt {i + 1}: {{ start: "first go", feedback: "your feedback", answer: "your answer", check: "fixing a failed check", resume: "continued" }[a.reason] ?? a.reason}
+                Attempt {i + 1}: {{ start: "first go", feedback: "your feedback", answer: "your answer", check: "fixing a failed check", resume: "continued", escalate: "moved up the ladder" }[a.reason] ?? a.reason}
               </option>
             ))}
           </select>
@@ -431,7 +432,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
   const selectedHarness = harness || config?.default_harness || "claude";
   const historicalHarness = current?.harness ?? state.agent_override?.harness ?? run.agent_override?.harness ?? run.launch_agent?.harness;
   const changedHarness = !!current?.harness && selectedHarness !== current.harness;
-  const unavailable = settings.data?.found[selectedHarness] === false;
+  const unavailable = model !== ladderModel && settings.data?.found[selectedHarness] === false;
   const session = current?.session_id;
   const command = session ? takeOverCommand(current?.harness, session) : undefined;
   const takeOver = command && (

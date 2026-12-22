@@ -275,3 +275,26 @@ say '"model":"gemini-pro",' stop`)
 		t.Errorf("models = %q", got)
 	}
 }
+
+func TestPiRateLimitsThatAreNotWorthWaitingFor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		message  string
+		failFast bool
+		calls    int
+	}{
+		"fail fast":   {"429 rate limit exceeded", true, 2},
+		"daily limit": {"429 Rate limit exceeded: free-models-per-day", false, 1},
+		"per day":     {"429 limit of 50 requests per day", false, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := script(t, `cat >/dev/null; echo '{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"`+tc.message+`"}}'; echo x >> calls`)
+			dir := t.TempDir()
+			p := Pi{Bin: bin, sleep: func(context.Context, time.Duration) error { return nil }}
+			_, err := p.Run(context.Background(), Request{Dir: dir, Model: "openrouter/free", FailFast: tc.failFast}, func(Event) {})
+			calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+			if err == nil || strings.Count(string(calls), "x") != tc.calls {
+				t.Errorf("err = %v, calls = %q, want %d", err, calls, tc.calls)
+			}
+		})
+	}
+}

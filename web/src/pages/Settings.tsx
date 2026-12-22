@@ -1,10 +1,10 @@
-import { FolderGit2, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderGit2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ModelInput } from "../components/ModelInput";
 import { Button, ConfirmButton, Labelled, PageFailure, StatusBadge, Switch } from "../components/ui";
 import { type Config, del, get, post, put, type Settings, type SourceStatus, type Telemetry } from "../lib/api";
 import { plural, tilde } from "../lib/format";
-import { builtInPi, harnessLabel, harnessNames, modelChoices, routers } from "../lib/harness";
+import { builtInPi, harnessLabel, harnessNames, ladderModel, modelChoices, routers, suggestedLadder } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
 import { AddSource } from "./Workflows";
 
@@ -114,6 +114,49 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
         ))}
         Check the flags against the version you install.
       </p>
+    </section>
+  );
+}
+
+function Ladder({ config, save }: { config: Config; save: (c: Partial<Config>) => Promise<boolean> }) {
+  const [rows, setRows] = useState(config.ladder ?? []);
+  const changed = JSON.stringify(rows) !== JSON.stringify(config.ladder ?? []);
+  const set = (i: number, c: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...c } : r)));
+  const move = (i: number, by: number) => {
+    const next = [...rows];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    setRows(next);
+  };
+  return (
+    <section className="panel">
+      <h2>Model ladder</h2>
+      <p className="muted">
+        Agents to try, cheapest first. A step whose model is <code>{ladderModel}</code> starts on the first and moves up when it fails.
+      </p>
+      <ul className="rows ladder">
+        {rows.map((r, i) => (
+          <li key={i}>
+            <select aria-label={`Rung ${i + 1} harness`} value={r.harness} onChange={(e) => set(i, { harness: e.target.value })}>
+              {harnessNames(config, r.harness).map((h) => (
+                <option key={h} value={h}>
+                  {harnessLabel(h)}
+                </option>
+              ))}
+            </select>
+            <ModelInput choices={modelChoices(config, r.harness).filter((c) => c.value !== ladderModel)} aria-label={`Rung ${i + 1} model`} value={r.model} onChange={(e) => set(i, { model: e.target.value })} />
+            <Button kind="quiet" icon={ArrowUp} aria-label={`Move rung ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)} />
+            <Button kind="quiet" icon={ArrowDown} aria-label={`Move rung ${i + 1} down`} disabled={i === rows.length - 1} onClick={() => move(i, 1)} />
+            <Button kind="quiet" icon={Trash2} aria-label={`Remove rung ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))} />
+          </li>
+        ))}
+      </ul>
+      <Button icon={Plus} onClick={() => setRows([...rows, { harness: config.default_harness, model: "" }])}>
+        Add a rung
+      </Button>
+      <Button onClick={() => setRows(suggestedLadder)}>Use a suggested ladder</Button>
+      <Button kind="primary" tip={changed ? undefined : "There is nothing to save"} disabled={!changed} onClick={() => save({ ladder: rows })}>
+        Save ladder
+      </Button>
     </section>
   );
 }
@@ -242,6 +285,8 @@ export function SettingsPage() {
         </Labelled>
         <Button disabled={!saved.telemetry} tip={!saved.telemetry ? "Enable local usage counts first" : undefined} onClick={() => attempt(() => post("/telemetry/missing", { choice: missing }), "Choice recorded").then(telemetry.reload)}>Record choice</Button>
       </section>
+
+      <Ladder config={saved} save={save} />
 
       <Harnesses config={saved} found={settings.data.found} save={save} />
       <p className="muted">Data is kept in {tilde(settings.data.home)}</p>

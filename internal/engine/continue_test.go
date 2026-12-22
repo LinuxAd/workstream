@@ -323,14 +323,14 @@ func TestLegacySessionOwnershipIsConservative(t *testing.T) {
 	def := &workflow.Step{ID: "a"}
 	r := &Run{Workflow: w}
 	s := &Step{Attempts: []Attempt{{SessionID: "old"}}}
-	if got := r.sessionFor(def, s, "claude"); got != "old" {
+	if got := r.sessionFor(def, s, "claude", 0); got != "old" {
 		t.Errorf("explicit legacy harness should be safe to resume, got %q", got)
 	}
-	if got := r.sessionFor(def, s, "pi"); got != "" {
+	if got := r.sessionFor(def, s, "pi", 0); got != "" {
 		t.Errorf("legacy Claude session was used by Pi: %q", got)
 	}
 	w.Defaults.Harness = ""
-	if got := r.sessionFor(def, s, "claude"); got != "" {
+	if got := r.sessionFor(def, s, "claude", 0); got != "" {
 		t.Errorf("ambiguous legacy session was resumed: %q", got)
 	}
 }

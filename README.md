@@ -133,13 +133,17 @@ These use [OpenRouter's routers](https://openrouter.ai/docs/guides/routing/route
 Add `@low`, `@medium` or `@high` to either of the first two to favour cheaper or stronger models. Without one, your OpenRouter account's setting applies. The suffix is Workstream's own, so it works here but not in Pi itself.
 
 - One of those names without a Pi model uses Pi's own default, and the step says so. Any other model, from Start, the workflow, Settings or Continue, is passed to Pi as given, and Pi fails the step if it does not know it.
-- When an OpenRouter model returns 429, Workstream waits between one and five minutes and retries it five times before failing. It resumes the session after a partial response where possible; the waits count towards the step's `timeout_minutes`.
+- When an OpenRouter model returns 429, Workstream waits between one and five minutes and retries it five times before failing (not for a daily limit, and only once below the top of the model ladder). It resumes the session after a partial response where possible; the waits count towards the step's `timeout_minutes`.
 - `effort` sets Pi's thinking level.
 - `read` is enforced: the agent can only read and search files. It has no shell, so it cannot run `git diff`, and no MCP tools.
 - `edit` and `auto` are **not** enforced. Pi never asks before acting, so those steps can change files and run any command.
 - `budget_usd` is ignored.
 
 A harness of your own called `pi` in `config.yaml` replaces the built-in one and works as any other command, except that the model is added as `--model <model>` if the command has no `{{model}}`. The old suggestion, `pi: { command: [pi, -p] }`, is dropped in favour of the built-in.
+
+## Model ladder
+
+A step can start on a cheap agent and move to a stronger one when it fails. List the agents under **Model ladder** in Settings, cheapest first, then use the model `ladder` on a step, in a workflow's `defaults`, as your default model or when starting a run. A step moves up after an error, or when a later check sends its work back, and starts a new conversation each time. See the [specification](docs/SPEC.md#model-ladder).
 
 ## Terminal
 

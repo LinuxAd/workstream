@@ -204,6 +204,13 @@ func serve(port int, open, lan bool) error {
 			c := cfg.Get()
 			return c.DecisionHarness, c.DecisionModel
 		},
+		Ladder: func() []engine.AgentChoice {
+			var out []engine.AgentChoice
+			for _, r := range cfg.Get().Ladder {
+				out = append(out, engine.AgentChoice{Harness: r.Harness, Model: r.Model})
+			}
+			return out
+		},
 		MaxParallel: func() int { return cfg.Get().MaxParallel },
 		OnUpdate:    s.Hub.Publish,
 		Telemetry:   metrics,

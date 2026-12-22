@@ -396,6 +396,8 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .rows { width: 100%; }
 .rows li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); min-height: 51px; }
 .rows li code { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ladder li select { width: auto; }
+.ladder li input { flex: 1; min-width: 0; }
 .inline-form { display: grid; grid-template-columns: 150px 1fr auto; gap: 10px; align-items: end; width: 100%; }
 
 @media (max-width: 1000px) {

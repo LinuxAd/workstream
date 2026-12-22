@@ -87,6 +87,10 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		req.Model, p.extension = model, path
 		p.Models = nil // already applied, and must not put the tier back
 	}
+	limit := maxOpenRouterRetries
+	if req.FailFast {
+		limit = 1
+	}
 	var total Result
 	var models []string
 	for retries := 0; ; retries++ {
@@ -95,12 +99,12 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 		total.Turns += res.Turns
 		total.Usage.add(res.Usage)
 		res.CostUSD, res.Turns, res.Usage = total.CostUSD, total.Turns, total.Usage
-		if err == nil || retries == maxOpenRouterRetries || !strings.HasPrefix(model, "openrouter/") || !strings.Contains(strings.ToLower(err.Error()), "429") {
+		if err == nil || retries == limit || !strings.HasPrefix(model, "openrouter/") || !retryableRateLimit(err) {
 			return res, err
 		}
 
 		delay := time.Duration(retries+1) * time.Minute
-		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("OpenRouter returned 429; retrying in %s (%d of %d retries)", delay, retries+1, maxOpenRouterRetries)})
+		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("OpenRouter returned 429; retrying in %s (%d of %d retries)", delay, retries+1, limit)})
 		if res.SessionID != "" {
 			req.SessionID, req.Fork = res.SessionID, false
 		}
@@ -115,6 +119,13 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 			return res, waitErr
 		}
 	}
+}
+
+// retryableRateLimit reports a 429 that waiting a few minutes can clear. The
+// daily limit on free models is not one.
+func retryableRateLimit(err error) bool {
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "429") && !strings.Contains(s, "per-day") && !strings.Contains(s, "per day")
 }
 
 func (p Pi) runOnce(ctx context.Context, req Request, models *[]string, emit func(Event)) (Result, error) {
