@@ -142,3 +142,15 @@ func TestScoresClassesAndExclusions(t *testing.T) {
 		t.Fatalf("outcomes = %v", got)
 	}
 }
+
+func TestScoresWorkRejectedWhenLoopsRunOut(t *testing.T) {
+	f := start(t, `
+steps:
+  - {id: work, type: agent, prompt: Work}
+  - {id: check, type: shell, run: "false", on_fail: {retry: work, max: 1}}
+`, echo)
+	f.wait(Failed)
+	if got := outcomes(scores(f)); !slices.Equal(got, []string{"work reworked", "work reworked"}) {
+		t.Fatalf("outcomes = %v", got)
+	}
+}

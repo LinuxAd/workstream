@@ -447,6 +447,9 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 
 const maxNestingDepth = 5
 
+// loopsExhausted ends the error of a check that used up its on_fail loops.
+const loopsExhausted = " without passing"
+
 func (e *Engine) nestingDepth(runID string) int {
 	depth := 0
 	for id := runID; id != "" && depth <= maxNestingDepth; {
@@ -866,7 +869,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 			e.advance(r)
 			return
 		}
-		s.Error += fmt.Sprintf(". Sent back for fixes %d times without passing", s.Loops)
+		s.Error += fmt.Sprintf(". Sent back for fixes %d times"+loopsExhausted, s.Loops)
 	}
 	e.advance(r)
 }

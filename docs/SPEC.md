@@ -203,7 +203,7 @@ worktrees/<id>/
 
 The Scoreboard page shows how each harness and requested model has done, to help choose models. `GET /api/scores?days=30` (0 or none for all) returns one record for each finished agent attempt, Yolo decisions included (job `decision`), with no prompt, output or path. The page fetches them all and filters by period, job and repo itself.
 
-- **Outcome.** `failed` if the attempt ended with an error, classed as `limit`, `output_limit`, `timeout`, `budget`, `invalid_reply` or `other`. `reworked` if it succeeded but the step's next attempt was sent back by a check, or it is a comparison whose `check` step failed. Otherwise `held`, which includes a judge giving a FAIL verdict and a decision to fail: the judge did its job. An attempt still rejected when a check loop reaches its limit is not sent back again, so it counts as held **(call)**.
+- **Outcome.** `failed` if the attempt ended with an error, classed as `limit`, `output_limit`, `timeout`, `budget`, `invalid_reply` or `other`. `reworked` if it succeeded but a check then rejected it, whether or not any loops were left to send it back, or it is a comparison whose `check` step failed. Otherwise `held`, which includes a judge giving a FAIL verdict and a decision to fail: the judge did its job.
 - **Left out.** Cancelled, interrupted and running attempts, and old ones with no recorded harness.
 - **Cost per held result** is the total cost of all attempts over those held, and sorts the table. Claude Code costs are nominal on a subscription, and a resumed session can include earlier attempts. Time includes any wait for a free agent slot.
 - **Deleting a run** appends its records to `scores.jsonl` in the Workstream home, so its history stays.

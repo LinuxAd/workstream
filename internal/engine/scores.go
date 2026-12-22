@@ -57,6 +57,14 @@ func (r *Run) scores() []Score {
 	checkFailed := r.WorkflowID == "compare" && check != nil && check.Status == Failed &&
 		!strings.Contains(check.Error, errInterrupted.Error())
 
+	// Work still rejected when a check loop ran out was never sent back again.
+	rejected := map[string]bool{}
+	for _, def := range r.Workflow.Steps {
+		if s := r.Steps[def.ID]; def.OnFail != nil && s.Status == Failed && strings.HasSuffix(s.Error, loopsExhausted) {
+			rejected[def.OnFail.Retry] = true
+		}
+	}
+
 	var out []Score
 	for _, def := range r.Workflow.Steps {
 		s := r.Steps[def.ID]
@@ -65,7 +73,7 @@ func (r *Run) scores() []Score {
 		for i := len(s.Attempts) - 1; i >= 0; i-- {
 			a := &s.Attempts[i]
 			decision := a.Reason == ReasonYolo
-			reworked := !decision && (next == ReasonCheck || last && checkFailed && def.Type == workflow.TypeAgent)
+			reworked := !decision && (next == ReasonCheck || last && (rejected[def.ID] || checkFailed && def.Type == workflow.TypeAgent))
 			if !decision {
 				next, last = a.Reason, false
 			}
@@ -101,7 +109,7 @@ var failureClasses = []struct {
 }{
 	{"output_limit", regexp.MustCompile(`(?i)output limit`)},
 	{"timeout", regexp.MustCompile(`(?i)time limit for this step|decision stopped after \d+ minutes`)},
-	{"budget", regexp.MustCompile(`(?i)budget limit`)},
+	{"budget", regexp.MustCompile(`(?i)budget limit|spending limit`)},
 	{"limit", regexp.MustCompile(`(?i)\b429\b|rate.?limit|usage limit|hit your .*limit`)},
 	{"invalid_reply", regexp.MustCompile(`(?i)without giving a verdict|invalid decision|invalid action|decision needs a non-empty comment`)},
 }
