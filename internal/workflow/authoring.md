@@ -92,6 +92,7 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 | `harness` | `claude`, `pi`, or one defined in Settings |
 | `timeout_minutes` | Default 60 |
 | `budget_usd` | Stop when the step has cost this much. Claude Code only |
+| `integrations` | `true` loads the user's own MCP servers and skills, which roughly doubles the starting context. Off by default; `true` on the step or in `defaults` wins. Claude Code only: it does nothing for Pi or command harnesses |
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
 

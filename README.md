@@ -5,7 +5,7 @@ Build and run workflows of Claude Code sessions, shell commands and **handoffs**
 - **Repeat a task.** Describe it once in YAML, then run it with different inputs.
 - **Grow an idea.** Start with a sentence and finish with a working, tested project, deciding only what needs deciding.
 
-Everything runs on your machine, using your existing Claude Code login, `CLAUDE.md`, skills and permission rules.
+Everything runs on your machine, using your existing Claude Code login, `CLAUDE.md` and permission rules. Claude Code steps start without your MCP servers and skills, to save context; add `integrations: true` to a step or to `defaults` to load them.
 
 ## Start
 

@@ -52,8 +52,10 @@ type Request struct {
 	Effort      string
 	Permissions string
 	BudgetUSD   float64
-	SessionID   string // continue this session
-	Fork        bool   // continue a copy, leaving the original untouched
+	// Integrations loads the user's own MCP servers and skills. Claude Code only.
+	Integrations bool
+	SessionID    string // continue this session
+	Fork         bool   // continue a copy, leaving the original untouched
 }
 
 type Result struct {

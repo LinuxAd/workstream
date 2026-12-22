@@ -688,7 +688,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	}
 	req := harness.Request{
 		Dir: r.Workspace.Path, System: systemPrompt, Model: settings.Model, Effort: settings.Effort,
-		Permissions: settings.Permissions, BudgetUSD: settings.BudgetUSD,
+		Permissions: settings.Permissions, BudgetUSD: settings.BudgetUSD, Integrations: settings.Integrations,
 	}
 	start := r.startPrompt(def)
 	// What to send when the step has no conversation to carry on.

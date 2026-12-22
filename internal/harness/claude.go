@@ -35,6 +35,10 @@ func (c Claude) args(req Request) []string {
 	if !c.Hooks {
 		a = append(a, "--settings", `{"disableAllHooks":true}`)
 	}
+	// MCP servers and skills roughly double a step's starting context.
+	if !req.Integrations {
+		a = append(a, "--strict-mcp-config", "--disable-slash-commands")
+	}
 	if req.System != "" {
 		a = append(a, "--append-system-prompt", req.System)
 	}

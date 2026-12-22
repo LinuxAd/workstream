@@ -42,7 +42,7 @@ Multi-user or remote access, authentication, scheduled or webhook triggers, clou
 
 | Approach | For | Against |
 |---|---|---|
-| **A. Go server driving harness CLIs as subprocesses, with an embedded React UI (chosen)** | One binary. Uses the existing Claude login, config and skills. Any CLI can be a harness. Good process control | Depends on CLI output formats |
+| **A. Go server driving harness CLIs as subprocesses, with an embedded React UI (chosen)** | One binary. Uses the existing Claude login and config. Any CLI can be a harness. Good process control | Depends on CLI output formats |
 | B. Node server on the Claude Agent SDK | Richer in-process control, including live permission prompts | Claude only; other harnesses become second class |
 | C. Terminal app on top of tmux | Very light; real interactive sessions | Poor for building graphs, reading documents and reviewing diffs; scraping terminals is fragile |
 
@@ -116,7 +116,7 @@ steps:
 - **Templates.** `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}`, `{{workspace}}`. An unknown reference is a validation error.
 - **No templates in shell steps.** Values arrive as environment variables (`INPUT_X`, `STEP_X_OUTPUT`, `STEP_X_FIELD_Y`). Splicing agent output into a shell command would be an injection hole. Workflow validation rejects duplicate exported variable names after normalising IDs.
 - **Conditions.** `when: inputs.pr`, `when: inputs.kind == api` or `!=`. A false condition skips the step, and later steps carry on.
-- **Agent settings.** `harness`, `model`, `effort`, `permissions`, `timeout_minutes` (default 60), `budget_usd`, `session`, `produces`, `verdict`.
+- **Agent settings.** `harness`, `model`, `effort`, `permissions`, `timeout_minutes` (default 60), `budget_usd`, `integrations`, `session`, `produces`, `verdict`.
 - **`session: <step>`** continues a copy of an earlier step's conversation instead of starting fresh, provided the latest applicable session belongs to the same harness. Otherwise it receives the earlier output as context.
 - **`produces`** lists files that must exist afterwards. A missing file fails the step.
 - **`verdict: true`** makes an agent a judge. It must end with `VERDICT: PASS` or `VERDICT: FAIL`.
@@ -208,7 +208,7 @@ Starts are grouped by root/child, workspace kind, step counts (0, 1, 2–3, 4+) 
 
 A terminal Claude Code usage or rate limit fails the attempt even if Claude exits successfully. A limit-only result is shown as the error, leaving recorded activity available for handover. Use **Continue** on the failed step to select Pi or another configured harness, optionally for future agent attempts throughout the run. Workstream does not switch automatically.
 
-Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md`, skills and permission rules still load. There is a setting to turn hooks on. Claude Code also records the model reported on each top-level assistant message (ignoring `<synthetic>` error notices) on the attempt, so the step and run summary continue to show which model answered after the step or run finishes.
+Claude Code is built in: `claude -p --output-format stream-json`, with the prompt on stdin. Hooks are off in steps by default **(call)**, because plugins that inject "ask the user first" instructions at session start derail unattended work. `CLAUDE.md` and permission rules still load. There is a setting to turn hooks on. The user's MCP servers and skills are left out (`--strict-mcp-config --disable-slash-commands`), because they roughly double the context a step starts with; a step or workflow `defaults` with `integrations: true` loads them (true in either wins). Yolo decisions never load them. The setting does nothing for Pi or command harnesses. Claude Code also records the model reported on each top-level assistant message (ignoring `<synthetic>` error notices) on the attempt, so the step and run summary continue to show which model answered after the step or run finishes.
 
 [Pi](#pi) is built in too. Anything else is a command in `config.yaml`:
 

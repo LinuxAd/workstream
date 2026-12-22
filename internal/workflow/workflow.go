@@ -63,6 +63,8 @@ type AgentSettings struct {
 	Permissions    string  `yaml:"permissions" json:"permissions,omitempty"`
 	TimeoutMinutes int     `yaml:"timeout_minutes" json:"timeout_minutes,omitempty"`
 	BudgetUSD      float64 `yaml:"budget_usd" json:"budget_usd,omitempty"`
+	// Integrations loads the user's own MCP servers and skills.
+	Integrations bool `yaml:"integrations" json:"integrations,omitempty"`
 }
 
 type Step struct {
@@ -249,6 +251,7 @@ func (w *Workflow) Settings(s *Step) AgentSettings {
 	if a.BudgetUSD == 0 {
 		a.BudgetUSD = d.BudgetUSD
 	}
+	a.Integrations = a.Integrations || d.Integrations
 	return a
 }
 
@@ -449,7 +452,7 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 		if s.Type == TypeShell {
 			a.TimeoutMinutes = 0
 		}
-		notFor(a != AgentSettings{}, "harness, model, effort, permissions, timeout_minutes or budget_usd")
+		notFor(a != AgentSettings{}, "harness, model, effort, permissions, timeout_minutes, budget_usd or integrations")
 	}
 	if s.Type != TypeShell {
 		notFor(s.Run != "", "run")

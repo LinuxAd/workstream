@@ -195,3 +195,14 @@ func TestTakeOver(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeArgsIntegrations(t *testing.T) {
+	for _, flag := range []string{"--strict-mcp-config", "--disable-slash-commands"} {
+		if !slices.Contains((Claude{}).args(Request{}), flag) {
+			t.Errorf("args lack %s by default", flag)
+		}
+		if slices.Contains((Claude{}).args(Request{Integrations: true}), flag) {
+			t.Errorf("args have %s with integrations", flag)
+		}
+	}
+}

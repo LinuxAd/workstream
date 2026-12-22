@@ -31,6 +31,7 @@ export interface AgentSettings {
   permissions?: string;
   timeout_minutes?: number;
   budget_usd?: number;
+  integrations?: boolean;
 }
 
 export interface StepDef extends AgentSettings {

@@ -861,3 +861,15 @@ func TestReportedModelsArePublishedAtOnce(t *testing.T) {
 		t.Errorf("the model belongs on the attempt, not in its activity: %s, %v", b, err)
 	}
 }
+
+func TestIntegrationsReachTheHarness(t *testing.T) {
+	f := start(t, `
+steps:
+  - {id: a, type: agent, prompt: x, integrations: true}
+  - {id: b, type: agent, prompt: y}
+`, echo)
+	f.wait(Succeeded)
+	if !f.h.requests[0].Integrations || f.h.requests[1].Integrations {
+		t.Errorf("integrations = %v, %v", f.h.requests[0].Integrations, f.h.requests[1].Integrations)
+	}
+}

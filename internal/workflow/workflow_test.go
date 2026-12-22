@@ -98,23 +98,24 @@ func TestParseCategory(t *testing.T) {
 func TestValidationMessages(t *testing.T) {
 	step := func(s string) string { return "name: X\ninputs: [{id: a}]\nsteps:\n" + s }
 	cases := map[string]struct{ src, want string }{
-		"empty":            {"", "empty"},
-		"unknown key":      {"name: X\nstepz: []", `unknown setting "stepz"`},
-		"wrong type":       {"name: X\nsteps: nope", "expected a list"},
-		"no name":          {"steps: [{id: a, type: shell, run: ls}]", "needs a name"},
-		"bad id":           {step("- {id: A B, type: shell, run: ls}"), "needs an id"},
-		"duplicate":        {step("- {id: a, type: shell, run: ls}\n- {id: a, type: shell, run: ls}"), "share the id"},
-		"cycle":            {step("- {id: a, type: shell, run: ls, needs: [b]}\n- {id: b, type: shell, run: ls}"), "circle"},
-		"missing need":     {step("- {id: a, type: shell, run: ls, needs: [zz]}"), "does not exist"},
-		"unknown input":    {step("- {id: a, type: agent, prompt: 'hi {{inputs.b}}'}"), `no input called "b"`},
-		"later reference":  {step("- {id: a, type: agent, prompt: '{{steps.b.output}}'}\n- {id: b, type: shell, run: ls}"), "has not run"},
-		"shell template":   {step("- {id: a, type: shell, run: 'echo {{inputs.a}}'}"), "environment variables"},
-		"revise forward":   {step("- {id: a, type: handoff, revise: b}\n- {id: b, type: agent, prompt: x}"), "earlier agent"},
-		"on_fail no judge": {step("- {id: a, type: agent, prompt: x}\n- {id: b, type: agent, prompt: x, on_fail: {retry: a}}"), "verdict: true"},
-		"misplaced key":    {step("- {id: a, type: shell, run: ls, prompt: x}"), "prompt does not apply"},
-		"escape":           {step("- {id: a, type: agent, prompt: x, produces: [../x]}"), "inside the workspace"},
-		"bad when":         {step("- {id: a, type: shell, run: ls, when: 'inputs.a > 3'}"), "cannot read"},
-		"permissions":      {step("- {id: a, type: agent, prompt: x, permissions: yolo}"), "permissions must be"},
+		"empty":              {"", "empty"},
+		"unknown key":        {"name: X\nstepz: []", `unknown setting "stepz"`},
+		"wrong type":         {"name: X\nsteps: nope", "expected a list"},
+		"no name":            {"steps: [{id: a, type: shell, run: ls}]", "needs a name"},
+		"bad id":             {step("- {id: A B, type: shell, run: ls}"), "needs an id"},
+		"duplicate":          {step("- {id: a, type: shell, run: ls}\n- {id: a, type: shell, run: ls}"), "share the id"},
+		"cycle":              {step("- {id: a, type: shell, run: ls, needs: [b]}\n- {id: b, type: shell, run: ls}"), "circle"},
+		"missing need":       {step("- {id: a, type: shell, run: ls, needs: [zz]}"), "does not exist"},
+		"unknown input":      {step("- {id: a, type: agent, prompt: 'hi {{inputs.b}}'}"), `no input called "b"`},
+		"later reference":    {step("- {id: a, type: agent, prompt: '{{steps.b.output}}'}\n- {id: b, type: shell, run: ls}"), "has not run"},
+		"shell template":     {step("- {id: a, type: shell, run: 'echo {{inputs.a}}'}"), "environment variables"},
+		"revise forward":     {step("- {id: a, type: handoff, revise: b}\n- {id: b, type: agent, prompt: x}"), "earlier agent"},
+		"on_fail no judge":   {step("- {id: a, type: agent, prompt: x}\n- {id: b, type: agent, prompt: x, on_fail: {retry: a}}"), "verdict: true"},
+		"misplaced key":      {step("- {id: a, type: shell, run: ls, prompt: x}"), "prompt does not apply"},
+		"escape":             {step("- {id: a, type: agent, prompt: x, produces: [../x]}"), "inside the workspace"},
+		"bad when":           {step("- {id: a, type: shell, run: ls, when: 'inputs.a > 3'}"), "cannot read"},
+		"shell integrations": {step("- {id: a, type: shell, run: ls, integrations: true}"), "integrations does not apply"},
+		"permissions":        {step("- {id: a, type: agent, prompt: x, permissions: yolo}"), "permissions must be"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -232,6 +233,27 @@ func TestParseItems(t *testing.T) {
 	for _, c := range cases {
 		if got := ParseItems(c.in); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("ParseItems(%q) = %#v, want %#v", c.in, got, c.want)
+		}
+	}
+}
+
+func TestSettingsIntegrations(t *testing.T) {
+	cases := map[string]struct {
+		defaults, step string
+		want           bool
+	}{
+		"neither":  {"{}", "", false},
+		"step":     {"{}", ", integrations: true", true},
+		"defaults": {"{integrations: true}", "", true},
+		"either":   {"{integrations: true}", ", integrations: false", true},
+	}
+	for name, c := range cases {
+		w, issues := Parse([]byte("name: X\ndefaults: " + c.defaults + "\nsteps: [{id: a, type: agent, prompt: x" + c.step + "}]"))
+		if len(issues) > 0 {
+			t.Fatal(name, issues)
+		}
+		if got := w.Settings(w.Step("a")).Integrations; got != c.want {
+			t.Errorf("%s: integrations = %v", name, got)
 		}
 	}
 }

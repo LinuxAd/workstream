@@ -455,6 +455,9 @@ function AgentOptions({ value, inherited, settings, set }: { value: Partial<Step
       <Labelled label="Time limit (minutes)" tip="The step is stopped, and fails, if it takes longer">
         <input type="number" min={1} value={value.timeout_minutes ?? ""} placeholder={String(inherited?.timeout_minutes ?? 60)} onChange={(e) => set("timeout_minutes", e.target.value ? Number(e.target.value) : "")} />
       </Labelled>
+      <Switch tip="Claude Code only. Roughly doubles the context each step starts with" checked={!!(value.integrations || inherited?.integrations)} onChange={(v) => set("integrations", v || "")}>
+        Load my MCP servers and skills
+      </Switch>
     </div>
   );
 }

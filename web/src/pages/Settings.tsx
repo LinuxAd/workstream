@@ -195,7 +195,7 @@ export function SettingsPage() {
           <Switch checked={saved.claude_hooks} onChange={(v) => save({ claude_hooks: v })}>
             Run my Claude Code hooks inside steps
           </Switch>
-          <span className="help">Off by default, because plugins that tell Claude to check with you first can stall unattended steps. CLAUDE.md, skills and permission rules always apply.</span>
+          <span className="help">Off by default, because plugins that tell Claude to check with you first can stall unattended steps. CLAUDE.md and permission rules always apply. Your skills and MCP servers load only in steps with integrations: true.</span>
         </div>
       </section>
 
