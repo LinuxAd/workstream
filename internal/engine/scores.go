@@ -85,6 +85,7 @@ func (r *Run) scores() []Score {
 				Job: def.ID, Workflow: r.Workflow.Name, Repo: repo, Outcome: outcomeHeld,
 				CostUSD: a.CostUSD, Turns: a.Turns, Seconds: a.FinishedAt.Sub(a.StartedAt).Seconds(),
 				Tokens: a.InputTokens + a.OutputTokens + a.CacheReadTokens + a.CacheCreationTokens,
+				Rung:   a.Rung,
 			}
 			if decision {
 				sc.Job = "decision"
