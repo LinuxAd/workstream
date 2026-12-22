@@ -51,6 +51,21 @@ func TestWatchRunSkipsOrchestratorsButNotTheirChildren(t *testing.T) {
 	}
 }
 
+func TestWatchStepStopsOnSuccess(t *testing.T) {
+	dir := t.TempDir()
+	data := `{"workflow":{"steps":[{"id":"step","type":"agent"}]},"steps":{"step":{"status":"succeeded","attempts":[]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "run.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := WatchStep(&out, dir, "step", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "[Workstream] succeeded\n") {
+		t.Fatalf("got %q", &out)
+	}
+}
+
 func TestStepWatchFollowsAttemptsAndPartialWrites(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "events"), 0o700); err != nil {

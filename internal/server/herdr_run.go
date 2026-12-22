@@ -13,11 +13,12 @@ import (
 
 	"github.com/LinuxAd/workstream/internal/config"
 	"github.com/LinuxAd/workstream/internal/engine"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 // WatchRun mirrors output without giving Herdr ownership of a harness process.
 func (s *Server) WatchRun(run engine.Summary, dir, workspace string) {
-	if s.Config.Get().Terminal != config.TerminalHerdr || len(run.Steps) == 0 {
+	if s.Config.Get().Terminal != config.TerminalHerdr || len(agentSteps(run.Steps)) == 0 {
 		return
 	}
 	if err := watchInHerdr(run, dir, workspace); err != nil {
@@ -103,8 +104,19 @@ func (call herdrCLI) do(command string, args map[string]any) (herdrResult, error
 	return result, nil
 }
 
+func agentSteps(steps []engine.StepSummary) []engine.StepSummary {
+	agents := make([]engine.StepSummary, 0, len(steps))
+	for _, step := range steps {
+		if step.Type == workflow.TypeAgent {
+			agents = append(agents, step)
+		}
+	}
+	return agents
+}
+
 func layoutRun(call herdrCLI, run engine.Summary, self, dir, workspace string) error {
 	argv := func(step engine.StepSummary) []string { return []string{self, "watch-step", dir, step.ID} }
+	run.Steps = agentSteps(run.Steps)
 	space := ""
 	// Two panes per tab keeps the output readable even for long workflows.
 	for i := 0; i < len(run.Steps); i += 2 {

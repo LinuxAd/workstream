@@ -17,7 +17,8 @@ import (
 )
 
 // WatchStep mirrors saved events into a terminal. It follows the same step
-// across attempts and across Workstream restarts, until closed or deleted.
+// across attempts and across Workstream restarts, until it succeeds, the
+// terminal closes, or the run is deleted.
 // base is the address of the app's page.
 func WatchStep(out io.Writer, dir, id, base string) error {
 	w := stepWatch{out: out, dir: dir, id: id, base: base}
@@ -29,6 +30,9 @@ func WatchStep(out io.Writer, dir, id, base string) error {
 				return nil
 			}
 			return err
+		}
+		if w.status == string(Succeeded) {
+			return nil
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

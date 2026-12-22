@@ -161,7 +161,7 @@ The step waits for every triggered run to finish (including any handoffs they pa
 
 Starting a workflow containing `foreach` offers an optional launch harness/model override for that run and all descendant runs, replacing even explicitly pinned agent settings. A blank model uses the selected harness's default; without an override the workflow settings remain unchanged. Continue choices on a run take precedence over the launch override but do not propagate to its children. Command harnesses may not enforce child permission settings and receive models or effort only via `{{model}}` and `{{effort}}`.
 
-When Herdr is selected, a workflow containing `foreach` is treated as an orchestrator: only its non-orchestrating descendants get spaces with live step output panes.
+When Herdr is selected, a workflow containing `foreach` is treated as an orchestrator: only its non-orchestrating descendants with agent steps get output spaces. Each agent step gets a live pane that closes when it succeeds.
 
 ## References
 

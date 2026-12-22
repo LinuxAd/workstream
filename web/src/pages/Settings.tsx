@@ -262,7 +262,7 @@ export function SettingsPage() {
           Save changes
         </Button>
         <hr />
-        <Labelled label="Terminal" help={saved.terminal === "herdr" ? "Each run gets a space in Herdr, and taking over an agent opens a tab in it." : "Used by “Open in terminal” and “Take over in terminal”. Opens whichever app your Mac uses for .command files."}>
+        <Labelled label="Terminal" help={saved.terminal === "herdr" ? "Each run with agent steps gets a space in Herdr, and taking over an agent opens a tab in it." : "Used by “Open in terminal” and “Take over in terminal”. Opens whichever app your Mac uses for .command files."}>
           <select value={saved.terminal} onChange={(e) => save({ terminal: e.target.value as Config["terminal"] })}>
             <option value="system">Your Mac's default</option>
             <option value="herdr" disabled={!settings.data.herdr}>

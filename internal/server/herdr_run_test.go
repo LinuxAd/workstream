@@ -6,11 +6,16 @@ import (
 	"testing"
 
 	"github.com/LinuxAd/workstream/internal/engine"
+	"github.com/LinuxAd/workstream/internal/workflow"
 )
 
 func TestLayoutRunTargetsItsOwnSpaceAndPanes(t *testing.T) {
 	run := engine.Summary{ID: "run1", Title: "Build", Steps: []engine.StepSummary{
-		{ID: "build", Name: "Build"}, {ID: "check", Name: "Check"}, {ID: "approve", Name: "Approve"},
+		{ID: "build", Name: "Build", Type: workflow.TypeAgent},
+		{ID: "prepare", Name: "Prepare", Type: workflow.TypeShell},
+		{ID: "check", Name: "Check", Type: workflow.TypeAgent},
+		{ID: "approve", Name: "Approve", Type: workflow.TypeHandoff},
+		{ID: "verify", Name: "Verify", Type: workflow.TypeAgent},
 	}}
 	var started []string
 	call := func(args ...string) ([]byte, error) {
@@ -55,7 +60,18 @@ func TestLayoutRunTargetsItsOwnSpaceAndPanes(t *testing.T) {
 	if err := layoutRun(call, run, "/bin/workstream", "/run dir", "/workspace"); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(started, []string{"build", "check", "approve"}) {
+	if !reflect.DeepEqual(started, []string{"build", "check", "verify"}) {
 		t.Fatalf("started %v", started)
+	}
+}
+
+func TestLayoutRunWithoutAgentStepsDoesNothing(t *testing.T) {
+	run := engine.Summary{Steps: []engine.StepSummary{{ID: "build", Type: workflow.TypeShell}}}
+	call := func(args ...string) ([]byte, error) {
+		t.Fatalf("unexpected command %v", args)
+		return nil, nil
+	}
+	if err := layoutRun(call, run, "/bin/workstream", "/run dir", "/workspace"); err != nil {
+		t.Fatal(err)
 	}
 }
