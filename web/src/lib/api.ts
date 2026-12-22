@@ -63,6 +63,7 @@ export interface Workflow {
   category?: Category;
   tags: string[] | null;
   inputs: Field[] | null;
+  context?: string[] | null;
   workspace: "new" | "repo" | "scratch";
   defaults: AgentSettings;
   steps: StepDef[];

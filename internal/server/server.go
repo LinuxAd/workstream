@@ -434,6 +434,11 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		title = defaultTitle(d.Workflow, inputs)
 	}
 
+	// Checked before a workspace is made, which would otherwise be left behind.
+	if _, err := workflow.LoadContext(d.Workflow.Context); err != nil {
+		return nil, err
+	}
+
 	id := engine.NewID()
 	var ws workspace.Workspace
 	switch d.Workflow.Workspace {
@@ -497,6 +502,10 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 	}
 	id := engine.NewID()
 	var ws workspace.Workspace
+	// Checked before a workspace is made, which would otherwise be left behind.
+	if _, err := workflow.LoadContext(d.Workflow.Context); err != nil {
+		return "", err
+	}
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:
 		name := slug(title, 80)

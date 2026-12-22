@@ -77,6 +77,9 @@ inputs:
     label: Check command
     default: npm test
 
+context:                  # optional files given to every agent step
+  - ~/notes/house-style.md
+
 workspace: repo           # new | repo | scratch
 
 defaults:                 # any agent step setting
@@ -111,6 +114,7 @@ steps:
 ### Rules
 
 - **Category.** Optional `category` metadata is one of `wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`. The app groups workflows within each source, and runs within each status section, under a stable coloured, text-labelled heading for each category, and includes the category in workflow search. Groups follow the order above, with uncategorised items last. Omitting it leaves the workflow and its runs uncategorised, as does an invalid value in a workflow that needs fixing. A section with no categorised items has no category headings. A run inherits the category from its workflow snapshot, so later edits to the source workflow do not recategorise its history.
+- **Context.** Optional `context` is a list of text files, each a full path or starting with `~/`, holding what agent steps should know, such as facts about the owner or house rules **(call)**: they are named in the workflow, not in Settings. They are read when a run starts, so later edits reach new runs only, and the run keeps the text in its record. A run does not start if one is missing, is not a regular UTF-8 file, or they exceed 256 KiB together. Every agent step's new conversation begins with them; a resumed conversation already has them. Shell steps and Yolo decision agents are not given them, though decisions see work that may draw on them. A child run uses its own workflow's list. A `review_by: YYYY-MM-DD` in a file's front matter that has passed adds a notice to each agent attempt. The files go to the step's model provider, so a workflow with private context should name `harness` on its steps.
 - **Order.** `needs` lists the steps that must finish first. If omitted, a step follows the one above it. `needs: []` starts immediately. Steps whose needs are met run in parallel.
 - **Passing work on.** An agent step automatically receives the final message of each step it directly follows, looking through handoffs and skipped steps. `{{steps.<id>.output}}` reaches further back.
 - **Templates.** `{{inputs.x}}`, `{{steps.x.output}}`, `{{steps.x.fields.y}}`, `{{workspace}}`. An unknown reference is a validation error.

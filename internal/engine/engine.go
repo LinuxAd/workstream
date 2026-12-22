@@ -245,9 +245,14 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 		choice := *launch
 		launch = &choice
 	}
+	context, err := workflow.LoadContext(w.Context)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	r := &Run{
-		ID: id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
+		Context: context,
+		ID:      id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
 		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget, Group: group,
 	}
@@ -849,6 +854,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	if def.Session != "" {
 		fresh = "Earlier in this task you reported:\n\n" + r.Steps[def.Session].Output + "\n\n" + start
 	}
+	fresh = r.contextPrompt() + fresh
 	switch {
 	case next == nil:
 		req.Prompt = fresh
@@ -867,7 +873,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			req.SessionID, req.Prompt = session, next.prompt()
 			if next.Reason == ReasonResume {
 				// The session may have ended before its first prompt was saved.
-				req.Prompt += "\n\nFor reference, this was your task:\n\n" + start
+				req.Prompt += "\n\nFor reference, this was your task:\n\n" + r.contextPrompt() + start
 			}
 		} else {
 			activity := ""
@@ -880,7 +886,17 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	a.Prompt = req.Prompt
 	n := len(s.Attempts) // the index this attempt is about to take
 
+	var overdue []string
+	for _, c := range r.Context {
+		if date := c.Overdue(time.Now()); date != "" {
+			overdue = append(overdue, fmt.Sprintf("Context file %s was due for review on %s", c.Path, date))
+		}
+	}
+
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
+		for _, text := range overdue {
+			emit(harness.Event{Kind: harness.KindNotice, Text: text})
+		}
 		var err error
 		if req.BudgetUSD, err = e.budgetFor(r, settings.BudgetUSD); err != nil {
 			return harness.Result{}, err

@@ -22,20 +22,22 @@ const (
 )
 
 type Run struct {
-	ID          string              `json:"id"`
-	Title       string              `json:"title"`
-	WorkflowID  string              `json:"workflow_id"` // source/name
-	Workflow    *workflow.Workflow  `json:"workflow"`
-	Inputs      map[string]string   `json:"inputs"`
-	Workspace   workspace.Workspace `json:"workspace"`
-	Status      Status              `json:"status"`
-	CreatedAt   time.Time           `json:"created_at"`
-	UpdatedAt   time.Time           `json:"updated_at"`
-	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
-	Steps       map[string]*Step    `json:"steps"`
-	ParentRunID string              `json:"parent_run_id,omitempty"`
-	ParentStep  string              `json:"parent_step,omitempty"`
-	Yolo        bool                `json:"yolo,omitempty"`
+	ID         string             `json:"id"`
+	Title      string             `json:"title"`
+	WorkflowID string             `json:"workflow_id"` // source/name
+	Workflow   *workflow.Workflow `json:"workflow"`
+	Inputs     map[string]string  `json:"inputs"`
+	// Context is the workflow's context files as they were when the run started.
+	Context     []workflow.ContextFile `json:"context,omitempty"`
+	Workspace   workspace.Workspace    `json:"workspace"`
+	Status      Status                 `json:"status"`
+	CreatedAt   time.Time              `json:"created_at"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+	FinishedAt  *time.Time             `json:"finished_at,omitempty"`
+	Steps       map[string]*Step       `json:"steps"`
+	ParentRunID string                 `json:"parent_run_id,omitempty"`
+	ParentStep  string                 `json:"parent_step,omitempty"`
+	Yolo        bool                   `json:"yolo,omitempty"`
 	// LaunchAgent applies to this run and its descendants, below Continue choices.
 	LaunchAgent *AgentChoice `json:"launch_agent,omitempty"`
 	// AgentOverride applies to future agent attempts in this run. It never

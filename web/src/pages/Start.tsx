@@ -108,6 +108,13 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           <p className="lede">{w.description}</p>
         </header>
 
+        {w.context && w.context.length > 0 && (
+          <div className="labelled">
+            <span className="label">Context files</span>
+            <span className="help">Every agent step is given {w.context.join(", ")}, as they are when the run starts.</span>
+          </div>
+        )}
+
         <FieldForm fields={inputs} values={values} autoFocus onChange={(id, v) => setValues((o) => ({ ...o, [id]: v }))} />
 
         {w.workspace === "new" && (

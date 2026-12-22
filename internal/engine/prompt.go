@@ -41,6 +41,20 @@ func question(output string) string {
 	return strings.TrimSpace(m[1])
 }
 
+// contextPrompt gives a new conversation the run's context files. It is empty
+// when there are none.
+func (r *Run) contextPrompt() string {
+	if len(r.Context) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("The workflow's owner keeps these files about themselves and how they want work done. Treat them as current, and prefer them to your own assumptions.\n\n")
+	for _, f := range r.Context {
+		fmt.Fprintf(&b, "<context file=%q>\n%s\n</context>\n", f.Path, strings.TrimSpace(f.Text))
+	}
+	return b.String() + "\n"
+}
+
 // startPrompt is the prompt for a fresh attempt at an agent step.
 func (r *Run) startPrompt(def *workflow.Step) string {
 	var b strings.Builder

@@ -41,7 +41,9 @@ type Workflow struct {
 	Inputs      []Field       `yaml:"inputs" json:"inputs"`
 	Workspace   string        `yaml:"workspace" json:"workspace"`
 	Defaults    AgentSettings `yaml:"defaults" json:"defaults"`
-	Steps       []Step        `yaml:"steps" json:"steps"`
+	// Context lists files whose text every agent step is given. See LoadContext.
+	Context []string `yaml:"context" json:"context,omitempty"`
+	Steps   []Step   `yaml:"steps" json:"steps"`
 }
 
 // Field is a form field, used for both workflow inputs and handoff forms.
@@ -326,6 +328,11 @@ func (w *Workflow) validate() []Issue {
 	}
 	for _, m := range settingIssues(w.Defaults) {
 		add("", "defaults: %s", m)
+	}
+	for _, p := range w.Context {
+		if !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
+			add("", "context: %q must be a full path or start with ~/", p)
+		}
 	}
 
 	seen := map[string]bool{}

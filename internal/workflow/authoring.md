@@ -57,6 +57,20 @@ An optional top-level `category` groups the workflow in the library and its runs
 
 Each has a fixed colour and a heading, shown in the order above. The category is also searchable on the Workflows page. Workflows without one come last, under Uncategorised, or have no heading if nothing beside them has a category. Runs inherit it from the workflow snapshot saved when they start, so changing the source workflow later does not change existing runs.
 
+## Context
+
+An optional top-level `context` lists text files whose contents every agent step is given, such as facts about you or rules you want followed. Keep each fact in one file and point workflows at it, instead of copying it into prompts.
+
+```yaml
+context:
+  - ~/notes/about-me.md
+  - /Users/sam/notes/house-style.md
+```
+
+Each entry is a full path or starts with `~/`. The files are read when a run starts, so edits reach the next run, and the run keeps what it read. A run does not start if a file is missing, is not text, or the files come to more than 256 KiB. If a file's front matter has a `review_by: YYYY-MM-DD` that has passed, each agent step says so in its activity.
+
+Only agent steps get the files. Shell steps, Yolo decisions and child workflows do not: a child uses its own `context`. The files go to whichever model runs the step, so for private ones set `harness` on each step. A `harness` under `defaults` gives way to the choice made when a run starts.
+
 ## Workspace
 
 | Value | The run works in |
