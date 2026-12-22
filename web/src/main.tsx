@@ -10,6 +10,7 @@ import { BuilderPage } from "./pages/Builder";
 import { ImprovePage } from "./pages/Improve";
 import { RunPage } from "./pages/Run";
 import { RunsPage } from "./pages/Runs";
+import { ScoreboardPage } from "./pages/Scoreboard";
 import { SettingsPage } from "./pages/Settings";
 import { StartPage } from "./pages/Start";
 import { WorkflowsPage } from "./pages/Workflows";
@@ -25,6 +26,7 @@ const router = createBrowserRouter([
       { path: "/workflows/:source/:name", element: <BuilderPage /> },
       { path: "/start/:source/:name", element: <StartPage /> },
       { path: "/improve", element: <ImprovePage /> },
+      { path: "/scoreboard", element: <ScoreboardPage /> },
       { path: "/settings", element: <SettingsPage /> },
       { path: "*", element: <NotFound /> },
     ],

@@ -360,6 +360,8 @@ blockquote { border-left: 3px solid var(--line-strong); padding: 2px 0 2px 14px;
 .markdown table { border-collapse: collapse; font-size: 0.95em; }
 .markdown th, .markdown td { border-bottom: 1px solid var(--line); padding: 6px 14px 6px 0; text-align: left; vertical-align: top; overflow-wrap: normal; }
 .markdown input[type="checkbox"] { margin-right: 6px; }
+.scores { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.scores th, .scores td { border-bottom: 1px solid var(--line); padding: 8px 14px 8px 0; text-align: left; vertical-align: top; }
 
 /* Forms */
 .form { display: flex; flex-direction: column; gap: 18px; }

@@ -68,7 +68,7 @@ func newServerWithWorkflows(t *testing.T, workflows map[string]string) *Server {
 
 func openTestEngine(t *testing.T, s *Server) {
 	t.Helper()
-	e, err := engine.New(engine.Options{Dir: filepath.Join(s.Config.Home, "runs"), Harness: s.Harness, ResolveAgent: s.ResolveAgent,
+	e, err := engine.New(engine.Options{Dir: filepath.Join(s.Config.Home, "runs"), Home: s.Config.Home, Harness: s.Harness, ResolveAgent: s.ResolveAgent,
 		MaxParallel: func() int { return 1 }, OnUpdate: s.Hub.Publish, Notify: func(engine.Summary, string) {}, Telemetry: s.Telemetry, StartChild: s.StartChild})
 	if err != nil {
 		t.Fatal(err)

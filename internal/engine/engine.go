@@ -46,6 +46,7 @@ type Update struct {
 
 type Options struct {
 	Dir     string // holds one directory per run
+	Home    string // keeps scores.jsonl, the history of deleted runs
 	Harness func(name string) (harness.Harness, error)
 	// ResolveAgent fills in the Settings defaults and reports the effective
 	// names for attempt history. It must not start or validate the harness.
@@ -1108,6 +1109,9 @@ func (e *Engine) Delete(runID string) error {
 	}
 	if err := r.Workspace.RemoveWorktree(); err != nil {
 		return fmt.Errorf("Could not delete the worktree at %s: %w", r.Workspace.Path, err)
+	}
+	if err := e.keepScores(r); err != nil {
+		return fmt.Errorf("Could not keep the run's scores: %w", err)
 	}
 	if err := os.RemoveAll(e.runDir(runID)); err != nil {
 		return err

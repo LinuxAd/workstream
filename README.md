@@ -187,6 +187,10 @@ Turn on **Yolo mode** when starting a run, or enable it on a running or waiting 
 
 Yolo mode can make consequential decisions without you and adds agent cost. It does not change harness permissions, invent credentials or guarantee success: invalid decisions, unavailable information, agent errors and repeated decision loops fail the run. Review workflows and their shell commands before using it.
 
+## Scoreboard
+
+The **Scoreboard** page shows how each model has done across your runs: how often its work held, why it failed, and what each held result cost. Deleting a run keeps its scores in `~/.workstream/scores.jsonl`.
+
 ## Improve Workstream itself
 
 The **Improve** page takes a request for a small change to this app and makes it with one quick, cheap agent (`openrouter/auto-code@low` on Pi) and no plan. If the tests and a browser check pass, the run waits for you to read the diff. Once you approve, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.

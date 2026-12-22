@@ -83,6 +83,7 @@ func (f *fixture) wantTelemetry(starts, counts map[string]uint64) {
 func (f *fixture) open() {
 	e, err := New(Options{
 		Dir:         f.dir,
+		Home:        f.dir,
 		Telemetry:   f.metrics,
 		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
 		MaxParallel: func() int { return 2 },
@@ -550,6 +551,7 @@ func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx c
 	}
 	e, err := New(Options{
 		Dir:         f.dir,
+		Home:        f.dir,
 		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
 		MaxParallel: func() int { return 4 },
 		Telemetry:   f.metrics,

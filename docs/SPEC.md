@@ -195,8 +195,18 @@ config.yaml            settings, sources, harnesses
 sources/<name>/        clones of URL sources
 runs/<id>/run.json     run state, written atomically
 runs/<id>/events/<step>.<attempt>.jsonl
+scores.jsonl           scores of attempts from deleted runs
 worktrees/<id>/
 ```
+
+### Scoreboard
+
+The Scoreboard page shows how each harness and requested model has done, to help choose models. `GET /api/scores?days=30` (0 or none for all) returns one record for each finished agent attempt, Yolo decisions included (job `decision`), with no prompt, output or path. The page fetches them all and filters by period, job and repo itself.
+
+- **Outcome.** `failed` if the attempt ended with an error, classed as `limit`, `output_limit`, `timeout`, `budget`, `invalid_reply` or `other`. `reworked` if it succeeded but the step's next attempt was sent back by a check, or it is a comparison whose `check` step failed. Otherwise `held`, which includes a judge giving a FAIL verdict and a decision to fail: the judge did its job. An attempt still rejected when a check loop reaches its limit is not sent back again, so it counts as held **(call)**.
+- **Left out.** Cancelled, interrupted and running attempts, and old ones with no recorded harness.
+- **Cost per held result** is the total cost of all attempts over those held, and sorts the table. Claude Code costs are nominal on a subscription, and a resumed session can include earlier attempts. Time includes any wait for a free agent slot.
+- **Deleting a run** appends its records to `scores.jsonl` in the Workstream home, so its history stays.
 
 ### Local usage telemetry
 
@@ -314,6 +324,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. |
 | **Improve** | Ask for a small change to Workstream itself, and see recent ones |
+| **Scoreboard** | How each model has done: held, failed, cost per held result and time |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
 
 Drafting uses the Settings harness unless you choose another. Leaving the model blank uses the Settings model for the Settings harness, or the selected harness's own default if you switch. These choices do not change Settings or set agent fields in the workflow.

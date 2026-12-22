@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	api("GET /api/runs", func(*http.Request) (any, error) { return s.Engine.List(), nil })
+	api("GET /api/scores", s.scores)
 	api("POST /api/runs", s.startRun)
 	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
@@ -317,6 +318,22 @@ func slug(s string, limit int) string {
 		s = strings.Trim(s[:limit], "-")
 	}
 	return s
+}
+
+// scores returns how agent attempts turned out. days limits their age; 0 or
+// none means all of them.
+func (s *Server) scores(r *http.Request) (any, error) {
+	var since time.Time
+	if v := r.URL.Query().Get("days"); v != "" {
+		days, err := strconv.Atoi(v)
+		if err != nil || days < 0 {
+			return nil, errors.New("days must be a whole number")
+		}
+		if days > 0 {
+			since = time.Now().AddDate(0, 0, -days)
+		}
+	}
+	return s.Engine.Scores(since)
 }
 
 func (s *Server) startRun(r *http.Request) (any, error) {
