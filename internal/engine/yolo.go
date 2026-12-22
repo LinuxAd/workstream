@@ -116,11 +116,11 @@ func decisionActions(def *workflow.Step) []string {
 
 // launchDecision starts a separate, read-only decision session. The original
 // step's session is never replaced by the decision agent's session. retry, when
-// set, is the prompt for a second go at an unusable reply. free marks a go that
+// set, is the prompt for a second go at an unusable reply. uncounted marks a go that
 // does not count towards the limit: that retry, or a move up the ladder.
 // Caller holds e.mu.
-func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry string, free bool) {
-	if !free {
+func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry string, uncounted bool) {
+	if !uncounted {
 		if s.YoloDecisions >= maxYoloDecisions {
 			finish(s, Failed, "Yolo decision limit reached; review the run before continuing")
 			return
@@ -166,6 +166,7 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancels[key] = cancel
 	timeout := time.Duration(settings.TimeoutMinutes) * time.Minute
+	freeModel := e.isFree(settings.Harness, settings.Model)
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -173,7 +174,7 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 		log, err := e.openLog(r.ID, def.ID, n)
 		var res harness.Result
 		if err == nil {
-			err = e.acquire(ctx, log)
+			err = e.acquire(ctx, log, freeModel)
 			if err == nil {
 				tctx, stop := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("Yolo decision stopped after %d minutes", settings.TimeoutMinutes))
 				pk := processKey{r.ID, def.ID, n}
@@ -194,7 +195,7 @@ func (e *Engine) launchDecision(r *Run, def *workflow.Step, s *Step, retry strin
 					log.emit(ev)
 				})
 				stop()
-				e.release()
+				e.release(freeModel)
 			}
 			log.close()
 		}

@@ -875,3 +875,56 @@ steps:
 		t.Errorf("integrations = %v, %v", f.h.requests[0].Integrations, f.h.requests[1].Integrations)
 	}
 }
+
+func TestFreeAgentsAreCappedButPaidOnesRun(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan string, 10)
+	f := newFixture(t, func(_ context.Context, _ int, req harness.Request) (string, error) {
+		started <- req.Model
+		<-release
+		return "ok", nil
+	})
+	e, err := New(Options{Dir: f.dir, Telemetry: f.metrics, Harness: func(string) (harness.Harness, error) { return f.h, nil },
+		MaxParallel: func() int { return 3 }, MaxParallelFree: func() int { return 1 },
+		IsFree:   func(_, model string) bool { return model == "free" },
+		OnUpdate: func(Update) {}, Notify: func(Summary, string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	open := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(open) // runs before Close, which waits for the agents
+	w, issues := workflow.Parse([]byte(`name: T
+steps:
+  - {id: a, type: agent, prompt: go, model: free, needs: []}
+  - {id: b, type: agent, prompt: go, model: free, needs: []}
+  - {id: c, type: agent, prompt: go, model: paid, needs: []}
+`))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	f.must(e.Start("r", "T", "s/t", w, nil, workspace.Workspace{Type: "scratch", Path: f.ws}))
+	next := func() string {
+		select {
+		case m := <-started:
+			return m
+		case <-time.After(5 * time.Second):
+			t.Fatal("no agent started")
+			return ""
+		}
+	}
+	first := []string{next(), next()}
+	slices.Sort(first)
+	if !slices.Equal(first, []string{"free", "paid"}) {
+		t.Errorf("started = %q", first)
+	}
+	select {
+	case m := <-started:
+		t.Errorf("a second %s agent started", m)
+	case <-time.After(100 * time.Millisecond):
+	}
+	open()
+	if m := next(); m != "free" {
+		t.Errorf("then %q started", m)
+	}
+}

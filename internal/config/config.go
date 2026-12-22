@@ -24,15 +24,19 @@ type Config struct {
 	DecisionHarness string `yaml:"decision_harness,omitempty" json:"decision_harness"`
 	DecisionModel   string `yaml:"decision_model,omitempty" json:"decision_model"`
 	// Ladder is what the model "ladder" means: agents to try, cheapest first.
-	Ladder        []Rung             `yaml:"ladder,omitempty" json:"ladder"`
-	MaxParallel   int                `yaml:"max_parallel" json:"max_parallel"`
-	Notifications bool               `yaml:"notifications" json:"notifications"`
-	ClaudeHooks   bool               `yaml:"claude_hooks" json:"claude_hooks"`
-	Telemetry     bool               `yaml:"telemetry" json:"telemetry"`
-	LANPassword   string             `yaml:"lan_password,omitempty" json:"-"`
-	Sources       []Source           `yaml:"sources" json:"sources"`
-	PiModels      map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
-	Harnesses     map[string]Harness `yaml:"harnesses" json:"harnesses"`
+	Ladder          []Rung             `yaml:"ladder,omitempty" json:"ladder"`
+	MaxParallel     int                `yaml:"max_parallel" json:"max_parallel"`
+	Notifications   bool               `yaml:"notifications" json:"notifications"`
+	ClaudeHooks     bool               `yaml:"claude_hooks" json:"claude_hooks"`
+	Telemetry       bool               `yaml:"telemetry" json:"telemetry"`
+	LANPassword     string             `yaml:"lan_password,omitempty" json:"-"`
+	Sources         []Source           `yaml:"sources" json:"sources"`
+	PiModels        map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
+	Harnesses       map[string]Harness `yaml:"harnesses" json:"harnesses"`
+	MaxParallelFree int                `yaml:"max_parallel_free" json:"max_parallel_free"` // of MaxParallel, how many may use free models
+	// FreeModels replaces openrouter/free for Pi: the first is used, and
+	// OpenRouter falls back through the rest in order.
+	FreeModels []string `yaml:"free_models,omitempty" json:"free_models"`
 }
 
 const (
@@ -70,7 +74,7 @@ type Store struct {
 
 func Open(home string) (*Store, error) {
 	s := &Store{Home: home, c: Config{
-		ProjectsDir: defaultProjects(), Editor: "code", Terminal: TerminalSystem, DefaultHarness: "claude", MaxParallel: 4, Notifications: true,
+		ProjectsDir: defaultProjects(), Editor: "code", Terminal: TerminalSystem, DefaultHarness: "claude", MaxParallel: 4, MaxParallelFree: 2, Notifications: true,
 	}}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return nil, err
@@ -136,6 +140,17 @@ func (s *Store) Update(fn func(*Config) error) error {
 func (c Config) check() error {
 	if c.MaxParallel < 1 || c.MaxParallel > 16 {
 		return errors.New("The number of agents at once must be between 1 and 16")
+	}
+	if c.MaxParallelFree < 1 || c.MaxParallelFree > 16 {
+		return errors.New("The number of free agents at once must be between 1 and 16")
+	}
+	if len(c.FreeModels) > 3 {
+		return errors.New("Choose at most 3 free models")
+	}
+	for _, m := range c.FreeModels {
+		if !strings.HasPrefix(m, "openrouter/") || !strings.HasSuffix(m, ":free") {
+			return fmt.Errorf("%q is not a free OpenRouter model. Use a name like openrouter/vendor/model:free", m)
+		}
 	}
 	if strings.TrimSpace(c.ProjectsDir) == "" {
 		return errors.New("Choose a projects folder")

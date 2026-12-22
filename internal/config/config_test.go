@@ -88,3 +88,25 @@ func TestLadder(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeModelSettings(t *testing.T) {
+	s := open(t, "max_parallel: 4\n")
+	if c := s.Get(); c.MaxParallelFree != 2 {
+		t.Fatalf("max_parallel_free = %d, want 2", c.MaxParallelFree)
+	}
+	const good = "openrouter/a/b:free"
+	for name, change := range map[string]func(*Config){
+		"none at once":   func(c *Config) { c.MaxParallelFree = 0 },
+		"too many":       func(c *Config) { c.MaxParallelFree = 17 },
+		"four models":    func(c *Config) { c.FreeModels = []string{good, good, good, good} },
+		"not OpenRouter": func(c *Config) { c.FreeModels = []string{"a/b:free"} },
+		"not free":       func(c *Config) { c.FreeModels = []string{"openrouter/free"} },
+	} {
+		if s.Update(func(c *Config) error { change(c); return nil }) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if err := s.Update(func(c *Config) error { c.FreeModels, c.MaxParallelFree = []string{good}, 16; return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

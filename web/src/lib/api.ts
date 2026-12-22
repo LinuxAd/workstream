@@ -235,10 +235,12 @@ export interface Config {
   /** What the model "ladder" means: agents to try, cheapest first. */
   ladder: Required<AgentChoice>[] | null;
   max_parallel: number;
+  max_parallel_free: number;
   notifications: boolean;
   claude_hooks: boolean;
   telemetry: boolean;
   pi_models: Record<string, string> | null;
+  free_models: string[] | null;
   harnesses: Record<string, { command: string[] }> | null;
 }
 

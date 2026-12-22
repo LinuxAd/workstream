@@ -12,10 +12,12 @@ const config: Config = {
   decision_model: "",
   ladder: null,
   max_parallel: 4,
+  max_parallel_free: 2,
   notifications: false,
   claude_hooks: false,
   telemetry: false,
   pi_models: { opus: "openrouter/x" },
+  free_models: null,
   harnesses: {
     other: { command: ["agent", "--model", "{{model}}", "{{prompt}}"] },
   },

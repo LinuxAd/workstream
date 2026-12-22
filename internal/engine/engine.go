@@ -59,6 +59,10 @@ type Options struct {
 	MaxParallel func() int
 	OnUpdate    func(Update)
 	Telemetry   *telemetry.Store
+	// IsFree reports whether an agent runs a free model. Nil means never.
+	// MaxParallelFree limits those, within MaxParallel, and is needed with it.
+	IsFree          func(harness, model string) bool
+	MaxParallelFree func() int
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -76,6 +80,7 @@ type Engine struct {
 	cancels   map[string]context.CancelCauseFunc // "run/step" -> cancel the current attempt
 	processes map[processKey]int                 // active attempt -> root PID, never persisted
 	agents    int                                // agent attempts holding a slot
+	free      int                                // of those, ones using a free model
 	slots     *sync.Cond
 	childCh   chan struct{} // closed and replaced whenever a run changes state
 	closed    bool
@@ -351,6 +356,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	timeout := time.Duration(settings.TimeoutMinutes) * time.Minute
 	isAgent := def.Type == workflow.TypeAgent
 	isForeach := def.Type == workflow.TypeForeach
+	free := isAgent && e.isFree(a.Harness, a.Model)
 
 	e.wg.Add(1)
 	go func() {
@@ -360,7 +366,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 		var res harness.Result
 		if err == nil {
 			if isAgent {
-				err = e.acquire(ctx, log)
+				err = e.acquire(ctx, log, free)
 			}
 			if err == nil {
 				if isForeach {
@@ -382,7 +388,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 					stop()
 				}
 				if isAgent {
-					e.release()
+					e.release(free)
 				}
 			}
 			log.close()
@@ -391,8 +397,13 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	}()
 }
 
-// acquire waits for a free agent slot.
-func (e *Engine) acquire(ctx context.Context, l *eventLog) error {
+func (e *Engine) isFree(harness, model string) bool {
+	return e.opt.IsFree != nil && e.opt.IsFree(harness, model)
+}
+
+// acquire waits for a free agent slot. A free model also needs one of the
+// smaller number of places for those.
+func (e *Engine) acquire(ctx context.Context, l *eventLog, free bool) error {
 	stop := context.AfterFunc(ctx, func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -402,7 +413,7 @@ func (e *Engine) acquire(ctx context.Context, l *eventLog) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	told := false
-	for e.agents >= e.opt.MaxParallel() && ctx.Err() == nil {
+	for (e.agents >= e.opt.MaxParallel() || free && e.free >= e.opt.MaxParallelFree()) && ctx.Err() == nil {
 		if !told {
 			told = true
 			go l.emit(harness.Event{Kind: harness.KindNotice, Text: "Waiting for another agent to finish"})
@@ -413,13 +424,19 @@ func (e *Engine) acquire(ctx context.Context, l *eventLog) error {
 		return context.Cause(ctx)
 	}
 	e.agents++
+	if free {
+		e.free++
+	}
 	return nil
 }
 
-func (e *Engine) release() {
+func (e *Engine) release(free bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.agents--
+	if free {
+		e.free--
+	}
 	e.slots.Broadcast()
 }
 

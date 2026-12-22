@@ -132,6 +132,15 @@ These use [OpenRouter's routers](https://openrouter.ai/docs/guides/routing/route
 
 Add `@low`, `@medium` or `@high` to either of the first two to favour cheaper or stronger models. Without one, your OpenRouter account's setting applies. The suffix is Workstream's own, so it works here but not in Pi itself.
 
+To avoid the random pick, list up to three free models under **Free models** in Settings, or as `free_models` in `config.yaml`. Pi then uses the first wherever it would use `openrouter/free`, and OpenRouter falls back to the others in order:
+
+```yaml
+free_models:
+  - openrouter/vendor/model:free
+```
+
+OpenRouter allows 20 requests a minute across all free models, so only two free agents run at once. Change this with **Free agents at once** (`max_parallel_free`).
+
 - One of those names without a Pi model uses Pi's own default, and the step says so. Any other model, from Start, the workflow, Settings or Continue, is passed to Pi as given, and Pi fails the step if it does not know it.
 - When an OpenRouter model returns 429, Workstream waits between one and five minutes and retries it five times before failing (not for a daily limit, and only once below the top of the model ladder). It resumes the session after a partial response where possible; the waits count towards the step's `timeout_minutes`.
 - `effort` sets Pi's thinking level.

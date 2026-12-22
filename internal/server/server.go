@@ -806,6 +806,14 @@ func (s *Server) ResolveAgent(name, model string) (string, string) {
 	return name, model
 }
 
+// IsFree reports whether an agent, as ResolveAgent names it, runs a free model.
+// Only the built-in Pi is known to.
+func (s *Server) IsFree(name, model string) bool {
+	c := s.Config.Get()
+	_, custom := c.Harnesses[name]
+	return name == "pi" && !custom && harness.Pi{Models: c.PiModels}.Free(model)
+}
+
 // Harness finds a harness by name. An empty name means the default. The
 // default model belongs to the default harness, as others may not know it.
 func (s *Server) Harness(name string) (harness.Harness, error) {
@@ -834,7 +842,7 @@ func (s *Server) findHarness(c config.Config, name string) (harness.Harness, err
 		if err != nil {
 			return nil, err
 		}
-		return harness.Pi{Bin: bin, Models: c.PiModels}, nil
+		return harness.Pi{Bin: bin, Models: c.PiModels, FreeModels: c.FreeModels}, nil
 	}
 	if !ok {
 		return nil, fmt.Errorf("There is no harness called %q. Add it in Settings", name)

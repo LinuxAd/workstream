@@ -211,9 +211,11 @@ func serve(port int, open, lan bool) error {
 			}
 			return out
 		},
-		MaxParallel: func() int { return cfg.Get().MaxParallel },
-		OnUpdate:    s.Hub.Publish,
-		Telemetry:   metrics,
+		MaxParallel:     func() int { return cfg.Get().MaxParallel },
+		OnUpdate:        s.Hub.Publish,
+		Telemetry:       metrics,
+		IsFree:          s.IsFree,
+		MaxParallelFree: func() int { return cfg.Get().MaxParallelFree },
 		Notify: func(run engine.Summary, message string) {
 			if cfg.Get().Notifications {
 				notify(run.Title, message)

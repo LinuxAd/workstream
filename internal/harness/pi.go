@@ -16,6 +16,8 @@ type Pi struct {
 	// Models maps the names workflows use, such as "opus", to Pi's
 	// provider/model form.
 	Models map[string]string
+	// FreeModels, when set, are used in place of openrouter/free.
+	FreeModels []string
 
 	extension string // a Pi extension to load for this run, set by Run
 
@@ -68,6 +70,12 @@ func (p Pi) model(name string) string {
 	return name
 }
 
+// Free reports whether a workflow's model is one of OpenRouter's free ones.
+func (p Pi) Free(name string) bool {
+	m := p.model(name)
+	return m == "openrouter/free" || strings.HasSuffix(m, ":free")
+}
+
 const maxOpenRouterRetries = 5
 
 func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, error) {
@@ -78,14 +86,18 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
-	if tier != "" {
-		path, remove, err := costTierExtension(tier)
+	var fallbacks []string
+	if model == "openrouter/free" && len(p.FreeModels) > 0 {
+		model, fallbacks = p.FreeModels[0], p.FreeModels
+	}
+	if tier != "" || fallbacks != nil {
+		path, remove, err := routingExtension(tier, fallbacks)
 		if err != nil {
 			return Result{}, err
 		}
 		defer remove()
 		req.Model, p.extension = model, path
-		p.Models = nil // already applied, and must not put the tier back
+		p.Models = nil // already applied, and must not undo the changes
 	}
 	limit := maxOpenRouterRetries
 	if req.FailFast {

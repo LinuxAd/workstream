@@ -23,7 +23,9 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const [models, setModels] = useState(config.pi_models ?? {});
-  const modelsChanged = ["haiku", "sonnet", "opus"].some((m) => (models[m] ?? "") !== (config.pi_models?.[m] ?? ""));
+  const [free, setFree] = useState(() => [0, 1, 2].map((i) => config.free_models?.[i] ?? ""));
+  const freeList = free.map((m) => m.trim()).filter(Boolean);
+  const modelsChanged = ["haiku", "sonnet", "opus"].some((m) => (models[m] ?? "") !== (config.pi_models?.[m] ?? "")) || freeList.join("\n") !== (config.free_models ?? []).join("\n");
   const { [name]: _, ...others } = all;
   return (
     <section className="panel">
@@ -71,7 +73,16 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
               </Labelled>
             ))}
           </div>
-          <Button tip={modelsChanged ? undefined : "There is nothing to save"} disabled={!modelsChanged} onClick={() => save({ pi_models: models })}>
+          <h3>Free models</h3>
+          <p className="muted">Used in place of openrouter/free: the first one, falling back to the others when it is busy or down. Names look like openrouter/vendor/model:free. Leave blank to let OpenRouter pick at random.</p>
+          <div className="decision-fields">
+            {["First", "Second", "Third"].map((label, i) => (
+              <Labelled key={label} label={label}>
+                <input className="mono" value={free[i]} onChange={(e) => setFree(free.map((m, j) => (j === i ? e.target.value : m)))} spellCheck={false} />
+              </Labelled>
+            ))}
+          </div>
+          <Button tip={modelsChanged ? undefined : "There is nothing to save"} disabled={!modelsChanged} onClick={() => save({ pi_models: models, free_models: freeList })}>
             Save models
           </Button>
         </>
@@ -179,7 +190,7 @@ export function SettingsPage() {
   const saved = settings.data.config;
   const save = (c: Partial<Config>) => attempt(() => put("/settings", { ...saved, ...c }).then(settings.reload), "Saved");
   const edit = (c: Partial<Config>) => setForm({ ...form, ...c });
-  const changed = (["projects_dir", "editor", "default_model", "decision_harness", "decision_model", "max_parallel"] as const).some((k) => form[k] !== saved[k]);
+  const changed = (["projects_dir", "editor", "default_model", "decision_harness", "decision_model", "max_parallel", "max_parallel_free"] as const).some((k) => form[k] !== saved[k]);
 
   return (
     <div className="page">
@@ -228,6 +239,9 @@ export function SettingsPage() {
         </Labelled>
         <Labelled label="Agents at once" help="Extra agents wait for a free place.">
           <input type="number" min={1} max={16} value={form.max_parallel} onChange={(e) => edit({ max_parallel: Number(e.target.value) })} />
+        </Labelled>
+        <Labelled label="Free agents at once" help="Of those, how many may use free models. OpenRouter limits all free models together to 20 requests a minute.">
+          <input type="number" min={1} max={16} value={form.max_parallel_free} onChange={(e) => edit({ max_parallel_free: Number(e.target.value) })} />
         </Labelled>
         <Labelled label="Editor command" help="Used by “Open in editor”.">
           <input value={form.editor} onChange={(e) => edit({ editor: e.target.value })} spellCheck={false} />
