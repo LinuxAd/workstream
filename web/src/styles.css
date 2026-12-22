@@ -189,8 +189,8 @@ dialog footer .muted { margin-right: auto; }
 .shape { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .shape .handoff { color: var(--ink); }
 .shape span { margin-left: 4px; }
-.tags { margin-left: auto; display: flex; gap: 8px; color: var(--muted); font-size: 13px; }
-.tags i { font-style: normal; }
+.tags { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; color: var(--muted); font-size: 13px; }
+.tags i { font-style: normal; min-width: 0; overflow-wrap: anywhere; }
 
 /* Start */
 .start { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 48px; align-items: start; }
