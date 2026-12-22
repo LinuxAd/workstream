@@ -194,7 +194,7 @@ func serve(port int, open, lan bool) error {
 
 	metrics := telemetry.Open(cfg.Home, cfg.Get().Telemetry)
 	defer metrics.Close()
-	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port, Telemetry: metrics, LANHosts: lanHosts, LANPassword: lanPassword}
+	s := &server.Server{Config: cfg, Library: &library.Library{Config: cfg}, Hub: server.NewHub(), Dist: dist, Port: port, Telemetry: metrics, LANHosts: lanHosts, LANPassword: lanPassword, MetricsToken: cfg.Get().MetricsToken}
 	s.Engine, err = engine.New(engine.Options{
 		Dir:          filepath.Join(cfg.Home, "runs"),
 		Home:         cfg.Home,

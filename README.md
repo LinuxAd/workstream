@@ -208,6 +208,18 @@ Give a run a **Spending cap** on the Start page, or set a default in Settings. I
 
 The **Scoreboard** page shows how each model has done across your runs: how often its work held, why it failed, and what each held result cost. Deleting a run keeps its scores in `~/.workstream/scores.jsonl`.
 
+### Prometheus and Grafana
+
+`GET /metrics` gives the same figures in the Prometheus format: attempts by outcome, cost, tokens and time for each harness, model and workflow, and runs by status. To read it from another machine, start Workstream with `--lan` and set a long random `metrics_token` in `config.yaml`, then restart. The token can read `/metrics` and nothing else, so the monitoring machine never needs the network password.
+
+```yaml
+scrape_configs:
+  - job_name: workstream
+    authorization: { credentials: <metrics_token> }
+    static_configs:
+      - targets: ["192.168.1.10:4400"] # use the IP address, not a host name
+```
+
 ## Compare models
 
 The **Compare** page gives one task to two to six models at once, each in its own worktree from the same commit, and runs your check command on each result. It shows cost, time, tokens and lines changed side by side; mark the best one and it counts on the Scoreboard. One comparison is weak evidence, because results vary between runs.

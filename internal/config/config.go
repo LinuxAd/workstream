@@ -30,6 +30,7 @@ type Config struct {
 	ClaudeHooks     bool               `yaml:"claude_hooks" json:"claude_hooks"`
 	Telemetry       bool               `yaml:"telemetry" json:"telemetry"`
 	LANPassword     string             `yaml:"lan_password,omitempty" json:"-"`
+	MetricsToken    string             `yaml:"metrics_token,omitempty" json:"-"` // lets a monitor on the network read /metrics only
 	Sources         []Source           `yaml:"sources" json:"sources"`
 	PiModels        map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
 	Harnesses       map[string]Harness `yaml:"harnesses" json:"harnesses"`

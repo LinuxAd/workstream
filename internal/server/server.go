@@ -40,8 +40,10 @@ type Server struct {
 	Port        int
 	LANHosts    []string
 	LANPassword string
-	Telemetry   *telemetry.Store
-	settingsMu  sync.Mutex
+	// MetricsToken lets a device on the network read /metrics, and nothing else.
+	MetricsToken string
+	Telemetry    *telemetry.Store
+	settingsMu   sync.Mutex
 }
 
 // Hub passes engine updates to connected browsers.
@@ -224,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	api("GET /api/improve", s.improvable)
 	api("POST /api/improve", s.improve)
 	mux.HandleFunc("GET /api/events", s.events)
+	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "not found", http.StatusNotFound) })
 	mux.HandleFunc("/", s.static)
 	return s.guard(mux)
@@ -253,7 +256,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if s.LANPassword != "" {
 			remote, _, err := net.SplitHostPort(r.RemoteAddr)
-			if err != nil || !net.ParseIP(remote).IsLoopback() {
+			if (err != nil || !net.ParseIP(remote).IsLoopback()) && !s.metricsReader(r) {
 				user, password, ok := r.BasicAuth()
 				if !ok || user != "workstream" || subtle.ConstantTimeCompare([]byte(password), []byte(s.LANPassword)) != 1 {
 					w.Header().Set("WWW-Authenticate", `Basic realm="Workstream"`)
@@ -266,6 +269,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// metricsReader reports whether a request may read the metrics without the
+// network password, which would also let its holder run commands.
+func (s *Server) metricsReader(r *http.Request) bool {
+	return s.MetricsToken != "" && r.Method == http.MethodGet && r.URL.Path == "/metrics" &&
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.MetricsToken)) == 1
 }
 
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
@@ -918,8 +928,9 @@ func (s *Server) saveSettings(r *http.Request) (any, error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	err = s.Config.Update(func(c *config.Config) error {
-		in.Sources = c.Sources         // changed only through /api/sources
-		in.LANPassword = c.LANPassword // changed only in config.yaml
+		in.Sources = c.Sources // changed only through /api/sources
+		// Changed only in config.yaml.
+		in.LANPassword, in.MetricsToken = c.LANPassword, c.MetricsToken
 		*c = in
 		return nil
 	})

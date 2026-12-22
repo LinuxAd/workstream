@@ -4,6 +4,15 @@
 
 For run failures or apparent stalls, start with `docs/DEBUGGING.md`: it explains the run state, recorded events, live process diagnostics, optional aggregate telemetry and safe inspection of the owner's server.
 
+## Delegation
+ - Decide whether to delegate before you read any code.
+ - Broad searches (where something is handled, every caller of a function): launch a `scout`.
+ - A change that touches more than three files: launch a `worker` with the goal; don't read those files first.
+ - Independent parts: one subagent each, launched in parallel.
+ - A quick lookup in one file or a one-line edit: do it yourself.
+ - Don't redo a subagent's work to check it; read only the lines its report cites.
+ - You keep the decisions and write the final answer.
+
 ## Finishing a change
 
 Commit and push straight to `main`. This is standing permission from the owner, for this repo only: no branch, pull request or further approval is needed once all of these are true.
