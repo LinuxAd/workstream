@@ -1,4 +1,4 @@
-import { Play } from "lucide-react";
+import { CalendarClock, Play } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Flow } from "../components/Flow";
@@ -46,6 +46,10 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const [inPlace, setInPlace] = useState(previous?.workspace.type === "repo" && !previous.workspace.repo);
   const [yolo, setYolo] = useState(false);
   const [cap, setCap] = useState(String(settings.config.run_budget_usd || ""));
+  const [when, setWhen] = useState("now");
+  const [runAt, setRunAt] = useState("");
+  const [dailyTime, setDailyTime] = useState("");
+  const [savingSchedule, setSavingSchedule] = useState(false);
 
   const subject = inputs.map((f) => (f.type === "text" || f.type === "string" ? values[f.id] : "")).find((v) => v?.trim()) ?? "";
   const projectName = project ?? slug(subject);
@@ -88,19 +92,38 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
     fixed.length > 0 && `These steps name their own harness and keep it: ${fixed.map((s) => `${s.name} (${harnessLabel(s.harness!, plugins)})`).join(", ")}.`,
   ].filter(Boolean);
 
-  const start = () =>
-    attempt(async () => {
-      if (repo) localStorage.setItem("last-repo", repo);
-      const { id } = await post<{ id: string }>("/runs", { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo, budget_usd: Number(cap) });
-      navigate(`/runs/${id}`);
-    });
+  const scheduled = when !== "now";
+  const date = new Date(runAt);
+  const timingError = when === "once" && !(date.getTime() > Date.now()) ? "Choose a future time" : when === "daily" && !dailyTime ? "Choose a time of day" : null;
+  const cannotStart = blocked ?? timingError;
+
+  const start = async () => {
+    if (cannotStart || savingSchedule) return;
+    if (scheduled) setSavingSchedule(true);
+    try {
+      await attempt(async () => {
+        if (repo) localStorage.setItem("last-repo", repo);
+        const options = { source, name, inputs: values, project: projectName, repo, in_place: inPlace, harness, model, launch_agent: launchAgent, yolo: scheduled || yolo, budget_usd: Number(cap) };
+        if (scheduled) {
+          const timing = when === "once" ? { run_at: date.toISOString() } : { time: dailyTime };
+          await post("/schedules", { ...options, kind: when, ...timing });
+          navigate("/");
+        } else {
+          const { id } = await post<{ id: string }>("/runs", options);
+          navigate(`/runs/${id}`);
+        }
+      }, scheduled ? "Run scheduled" : undefined);
+    } finally {
+      if (scheduled) setSavingSchedule(false);
+    }
+  };
 
   return (
     <div className="page wide start">
       <form
         onSubmit={(e) => e.preventDefault()}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !blocked) start();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) start();
         }}
       >
         <header>
@@ -194,16 +217,29 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
           </Labelled>
         )}
 
+        <Labelled label="When to run">
+          <select value={when} onChange={(e) => setWhen(e.target.value)}>
+            <option value="now">Now</option>
+            <option value="once">Once, later</option>
+            <option value="daily">Daily</option>
+          </select>
+        </Labelled>
+        {when === "once" && <Labelled label="Run at" required>
+          <input type="datetime-local" value={runAt} onChange={(e) => setRunAt(e.target.value)} />
+        </Labelled>}
+        {when === "daily" && <Labelled label="Time of day" help="Local time on the Mac running Workstream." required>
+          <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} />
+        </Labelled>}
         <div className="labelled">
-          <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>
+          {scheduled ? <strong>Scheduled runs always use Yolo mode.</strong> : <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>}
           <span className="help">An agent will review handoffs, fill forms and answer questions without you, including in child runs. It may make consequential decisions and incur extra cost. Runs can still fail.</span>
         </div>
 
         <footer className="start-foot">
-          <Button kind="primary" icon={Play} tip={blocked ?? "Start the run. You can leave this page while it works"} disabled={!!blocked} onClick={start}>
-            Start
+          <Button kind="primary" icon={scheduled ? CalendarClock : Play} tip={cannotStart ?? (scheduled ? "Save this schedule" : "Start the run. You can leave this page while it works")} disabled={!!cannotStart || savingSchedule} onClick={start}>
+            {scheduled ? "Schedule run" : "Start"}
           </Button>
-          <span className="muted">{blocked ?? "⌘ Enter"}</span>
+          <span className="muted">{cannotStart ?? "⌘ Enter"}</span>
         </footer>
       </form>
       <aside>

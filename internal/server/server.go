@@ -47,6 +47,8 @@ type Server struct {
 	compareKeepMu sync.Mutex
 	claudeUsageMu sync.Mutex
 	claudeUsage   *harness.ClaudeUsageStore
+	schedulesMu   sync.Mutex
+	scheduleClock func() time.Time
 }
 
 // Hub passes engine updates to connected browsers.
@@ -121,6 +123,9 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/compare/{group}/winner", s.setWinner)
 	api("POST /api/compare/{group}/keep", s.keepComparison)
 	api("POST /api/runs", s.startRun)
+	api("GET /api/schedules", s.listSchedules)
+	api("POST /api/schedules", s.createSchedule)
+	api("DELETE /api/schedules/{id}", s.deleteSchedule)
 	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
 	api("POST /api/runs/{run}/cancel", func(r *http.Request) (any, error) { return nil, s.Engine.Cancel(r.PathValue("run")) })
@@ -365,24 +370,47 @@ func (s *Server) scores(r *http.Request) (any, error) {
 	return s.Engine.Scores(since)
 }
 
+type runRequest struct {
+	Source      string              `json:"source"`
+	Name        string              `json:"name"`
+	Title       string              `json:"title"`
+	Inputs      map[string]string   `json:"inputs"`
+	Project     string              `json:"project"` // new: folder name
+	Repo        string              `json:"repo"`    // repo: path
+	InPlace     bool                `json:"in_place"`
+	Harness     string              `json:"harness"` // for steps that do not name one
+	Model       string              `json:"model"`   // for steps that do not name one
+	LaunchAgent *engine.AgentChoice `json:"launch_agent"`
+	Yolo        bool                `json:"yolo"`
+	BudgetUSD   *float64            `json:"budget_usd"` // nil takes the Settings default
+}
+
+type preparedRun struct {
+	workflowID  string
+	wf          *workflow.Workflow
+	inputs      map[string]string
+	title       string
+	launchAgent *engine.AgentChoice
+	budget      float64
+	project     string
+	repo        string
+	inPlace     bool
+	yolo        bool
+}
+
 func (s *Server) startRun(r *http.Request) (any, error) {
-	in, err := body[struct {
-		Source      string              `json:"source"`
-		Name        string              `json:"name"`
-		Title       string              `json:"title"`
-		Inputs      map[string]string   `json:"inputs"`
-		Project     string              `json:"project"` // new: folder name
-		Repo        string              `json:"repo"`    // repo: path
-		InPlace     bool                `json:"in_place"`
-		Harness     string              `json:"harness"` // for steps that do not name one
-		Model       string              `json:"model"`   // for steps that do not name one
-		LaunchAgent *engine.AgentChoice `json:"launch_agent"`
-		Yolo        bool                `json:"yolo"`
-		BudgetUSD   *float64            `json:"budget_usd"` // nil takes the Settings default
-	}](r)
+	in, err := body[runRequest](r)
 	if err != nil {
 		return nil, err
 	}
+	id, err := s.launchRun(in)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"id": id}, nil
+}
+
+func (s *Server) prepareRun(in runRequest) (*preparedRun, error) {
 	d, err := s.Library.Get(in.Source, in.Name)
 	if err != nil {
 		return nil, err
@@ -415,18 +443,20 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if model != "" {
 		d.Workflow.Defaults.Model = model // this run's copy only
 	}
+	var launchAgent *engine.AgentChoice
 	if in.LaunchAgent != nil {
-		in.LaunchAgent.Harness = strings.TrimSpace(in.LaunchAgent.Harness)
-		in.LaunchAgent.Model = strings.TrimSpace(in.LaunchAgent.Model)
-		if in.LaunchAgent.Harness == "" && in.LaunchAgent.Model == "" {
-			in.LaunchAgent = nil
-		} else {
-			if in.LaunchAgent.Harness == "" {
-				in.LaunchAgent.Harness, _ = s.ResolveAgent(d.Workflow.Defaults.Harness, "")
+		choice := engine.AgentChoice{
+			Harness: strings.TrimSpace(in.LaunchAgent.Harness),
+			Model:   strings.TrimSpace(in.LaunchAgent.Model),
+		}
+		if choice.Harness != "" || choice.Model != "" {
+			if choice.Harness == "" {
+				choice.Harness, _ = s.ResolveAgent(d.Workflow.Defaults.Harness, "")
 			}
-			if _, err := s.Harness(in.LaunchAgent.Harness); err != nil {
+			if _, err := s.Harness(choice.Harness); err != nil {
 				return nil, err
 			}
+			launchAgent = &choice
 		}
 	}
 	title := strings.TrimSpace(in.Title)
@@ -439,34 +469,57 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 		return nil, err
 	}
 
-	id := engine.NewID()
-	var ws workspace.Workspace
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:
-		name := slug(in.Project, 80)
-		if name == "" {
+		if slug(in.Project, 80) == "" {
 			return nil, errors.New("Name the project")
 		}
-		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), name))
 	case workflow.WorkspaceRepo:
 		if strings.TrimSpace(in.Repo) == "" {
 			return nil, errors.New("Choose a repo to work in")
 		}
-		if in.InPlace {
-			ws, err = workspace.InPlace(config.Expand(in.Repo))
+	}
+
+	return &preparedRun{
+		workflowID:  d.ID,
+		wf:          d.Workflow,
+		inputs:      inputs,
+		title:       title,
+		launchAgent: launchAgent,
+		budget:      budget,
+		project:     in.Project,
+		repo:        in.Repo,
+		inPlace:     in.InPlace,
+		yolo:        in.Yolo,
+	}, nil
+}
+
+func (s *Server) launchRun(in runRequest) (string, error) {
+	p, err := s.prepareRun(in)
+	if err != nil {
+		return "", err
+	}
+	id := engine.NewID()
+	var ws workspace.Workspace
+	switch p.wf.Workspace {
+	case workflow.WorkspaceNew:
+		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), slug(p.project, 80)))
+	case workflow.WorkspaceRepo:
+		if p.inPlace {
+			ws, err = workspace.InPlace(config.Expand(p.repo))
 		} else {
-			ws, err = s.worktree(config.Expand(in.Repo), id, title)
+			ws, err = s.worktree(config.Expand(p.repo), id, p.title)
 		}
 	default:
 		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
 	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if err := s.Engine.StartWithMode(id, title, d.ID, d.Workflow, inputs, ws, in.LaunchAgent, in.Yolo, budget); err != nil {
-		return nil, err
+	if err := s.Engine.StartWithMode(id, p.title, p.workflowID, p.wf, p.inputs, ws, p.launchAgent, p.yolo, p.budget); err != nil {
+		return "", err
 	}
-	return map[string]string{"id": id}, nil
+	return id, nil
 }
 
 // worktree gives a run its own checkout and branch of repo.

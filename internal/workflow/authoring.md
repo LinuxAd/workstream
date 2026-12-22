@@ -1,6 +1,6 @@
 # Writing workflows
 
-Runs may opt into Yolo mode: an agent reviews handoffs, supplies form fields, requests revisions and answers questions instead of a person. Design handoffs with clear review criteria and field descriptions; unavailable human-only information causes the run to fail rather than wait. Yolo does not change the workflow's permissions or guarantee success.
+Runs may opt into Yolo mode: an agent reviews handoffs, supplies form fields, requests revisions and answers questions instead of a person. Design handoffs with clear review criteria and field descriptions; unavailable human-only information causes the run to fail rather than wait. Yolo does not change the workflow's permissions or guarantee success. Scheduled runs always use Yolo mode, so a workflow meant to run on a schedule must not depend on a person being available.
 
 A workflow is one YAML file in the `workflows/` folder of a source. Its file name is its id.
 

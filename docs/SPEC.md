@@ -30,7 +30,7 @@ Workflows live in their own git repository, separate from the app, and are pulle
 
 ### Non-goals for the MVP
 
-Multi-user or remote access, authentication, scheduled or webhook triggers, cloud execution, and Windows.
+Multi-user or remote access, authentication, webhook triggers, cloud execution, and Windows.
 
 ### Anti-goals
 
@@ -142,6 +142,8 @@ Pi enforces only `read`, and other commands enforce nothing. The start page name
 Nothing can answer a permission prompt in an unattended step, so anything that would prompt is denied and the denial is shown on the step.
 
 ## 5. Run behaviour
+
+**Scheduled runs.** On the Start page the user can start now, pick one future date and time, or pick a daily time in the Workstream server's local time. Scheduling saves the launch options, not a copy of the workflow. A scheduled launch uses the workflow available at launch and always enables Yolo mode. Schedules survive restart; Workstream checks for due runs while it is running and starts at most one missed run per schedule when it comes back, rather than replaying every missed day. The Runs page shows the next launch, the last run or launch error, and lets the user cancel future launches without stopping an already-started run.
 
 **Yolo mode.** A user may opt in at launch or enable it on a running or waiting run. The persistent, one-way choice applies to active and subsequently launched descendant runs. An independent agent reviews each handoff and either approves with validated form values, requests revision where supported, or fails; it also answers agent questions. Decisions and rationale are recorded. Decision agents use read permissions where enforced by the harness, the run's agent selection, the usual concurrency and timeout controls, and a separate session. Settings may name a `decision_harness` and `decision_model`, used for every decision instead: a model alone uses the default harness, and a harness alone uses its default model. A decision is a JSON object, which may be wrapped in a Markdown fence or prose. Its prompt offers only the actions valid for the step. A reply that cannot be used (bad JSON, no comment, an invalid action or form values) is recorded as a failed attempt and asked for once more, with the problem; the retry does not count as a further decision. A deliberate failure and harness errors are not retried, except as the [model ladder](#model-ladder) allows. A second unusable reply, unavailable information, agent errors and more than three decisions per step fail rather than wait for a person. Yolo does not guarantee success or alter ordinary workflow permissions, and has cost and safety consequences. Normal runs retain their existing human handoffs.
 
@@ -426,4 +428,4 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 
 ## 11. Later
 
-Schedules, live permission prompts in the UI, run comparison, and reusable step fragments.
+Live permission prompts in the UI, run comparison, and reusable step fragments.

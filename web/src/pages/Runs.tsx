@@ -1,11 +1,11 @@
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button, CategoryGroups, Empty, StatusBadge } from "../components/ui";
-import type { RunSummary } from "../lib/api";
+import { Button, CategoryGroups, ConfirmButton, Empty, Failure, StatusBadge } from "../components/ui";
+import { del, get, type RunSummary } from "../lib/api";
 import { ago, duration, money, tilde } from "../lib/format";
 import { harnessLabel, modelSummary } from "../lib/harness";
-import { useClock, useStore, useTitle } from "../lib/store";
+import { useClock, useLoad, useStore, useTitle } from "../lib/store";
 
 function headline(r: RunSummary): string {
   const at = r.steps.find((s) => s.status === r.status);
@@ -52,6 +52,51 @@ export function RunRow({ run, now }: { run: RunSummary; now: number }) {
   );
 }
 
+type Schedule = {
+  id: string;
+  name: string;
+  kind: "once" | "daily";
+  time?: string;
+  next_run_at?: string;
+  last_run_id?: string;
+  last_error?: string;
+};
+
+function ScheduledRuns() {
+  const { attempt } = useStore();
+  const { data, error, reload } = useLoad(() => get<Schedule[]>("/schedules"), []);
+  useEffect(() => {
+    const timer = setInterval(reload, 15000);
+    return () => clearInterval(timer);
+  }, [reload]);
+  if (error) return <Failure>Could not load scheduled runs: {error}</Failure>;
+  if (!data?.length) return null;
+  return (
+    <section className="group">
+      <h2>Scheduled runs</h2>
+      <div className="cards">
+        {data.map((s) => (
+          <article key={s.id} className="card">
+            <h3>{s.name}</h3>
+            {s.kind === "daily" && <p>Daily at {s.time}</p>}
+            {s.next_run_at && <p>Next run: {new Date(s.next_run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>}
+            {s.last_error && <Failure>Could not start: {s.last_error}</Failure>}
+            <footer>
+              {s.last_run_id && <Link to={`/runs/${s.last_run_id}`}>Last run</Link>}
+              <ConfirmButton confirm="Remove schedule?" onClick={() => attempt(async () => {
+                await del(`/schedules/${s.id}`);
+                await reload();
+              }, "Schedule removed")}>
+                {s.next_run_at ? "Cancel schedule" : "Remove"}
+              </ConfirmButton>
+            </footer>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function RunsPage() {
   const { runs } = useStore();
   const [limit, setLimit] = useState(20);
@@ -72,6 +117,7 @@ export function RunsPage() {
           Start a run
         </Button>
       </header>
+      <ScheduledRuns />
       {runs.length === 0 && (
         <Empty title="Nothing has run yet">
           <p>Pick a workflow and give it something to do. “Take the tour” shows how handoffs work in about two minutes.</p>

@@ -208,6 +208,12 @@ The confirmation guards these tools only. An agent with a shell can run `workstr
 
 It uses `http://127.0.0.1:4400`, or `WORKSTREAM_URL`.
 
+## Scheduled runs
+
+On a workflow's **Start** page, change **When to run** to **Once, later** or **Daily** and choose a time. Workstream saves the launch options and always starts scheduled runs in Yolo mode. Review the workflow and its shell commands before scheduling it.
+
+Daily schedules use the Workstream server's local time. The browser can be closed, but the server has to be running to launch a run. When it comes back, it makes one launch attempt per overdue schedule, not one for every missed day. See upcoming launches, the last run or launch error, and cancel schedules on the **Runs** page.
+
 ## Yolo mode
 
 Turn on **Yolo mode** when starting a run, or enable it on a running or waiting run. An independent agent reviews handoffs, fills their fields, requests changes when needed and answers agent questions instead of asking you. The choice also applies to active and future child runs. Decisions and their reasoning are recorded in the run. It cannot be switched off for that run. In Settings you can choose a harness and model for these decisions, such as a cheaper one; otherwise each step's own agent is used. An unusable reply is asked for once more.
