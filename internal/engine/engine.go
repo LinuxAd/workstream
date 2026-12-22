@@ -164,13 +164,55 @@ func (e *Engine) Start(id, title, workflowID string, w *workflow.Workflow, input
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false, 0)
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false, 0, "")
 }
 
 // StartWithMode starts a run with the optional unattended decision mode and
 // spending cap.
 func (e *Engine) StartWithMode(id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, choice *AgentChoice, yolo bool, budget float64) error {
-	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, yolo, budget)
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, yolo, budget, "")
+}
+
+// StartInGroup starts one of the runs of a comparison, which differ only in
+// their launch agent.
+func (e *Engine) StartInGroup(group, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, choice *AgentChoice, budget float64) error {
+	return e.start("", "", id, title, workflowID, w, inputs, ws, choice, false, budget, group)
+}
+
+// SetWinner marks runID as the best of its comparison, in place of any other.
+// An empty runID clears the choice.
+func (e *Engine) SetWinner(group, runID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var runs []*Run
+	var winner *Run
+	for _, r := range e.runs {
+		if group != "" && r.Group == group {
+			runs = append(runs, r)
+			if r.ID == runID {
+				winner = r
+			}
+		}
+	}
+	switch {
+	case len(runs) == 0:
+		return ErrNotFound
+	case runID == "":
+	case winner == nil:
+		return errors.New("That run is not part of this comparison")
+	case winner.Status == Running || winner.Status == Waiting:
+		return errors.New("Wait for the run to finish before choosing it")
+	}
+	for _, r := range runs {
+		if r.Winner == (r == winner) {
+			continue
+		}
+		r.Winner = r == winner
+		e.save(r)
+		sum := e.summary(r)
+		e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
+	}
+	return nil
 }
 
 // StartChild begins a run triggered by a foreach step in a parent run.
@@ -179,10 +221,10 @@ func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, 
 	if len(launch) > 0 {
 		choice = launch[0]
 	}
-	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice, false, 0)
+	return e.start(parentID, parentStep, id, title, workflowID, w, inputs, ws, choice, false, 0, "")
 }
 
-func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice, yolo bool, budget float64) error {
+func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch *AgentChoice, yolo bool, budget float64, group string) error {
 	if launch != nil {
 		choice := *launch
 		launch = &choice
@@ -191,7 +233,7 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	r := &Run{
 		ID: id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
-		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget,
+		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget, Group: group,
 	}
 	for _, s := range r.Workflow.Steps {
 		r.Steps[s.ID] = &Step{Status: Pending, Attempts: []Attempt{}}

@@ -208,6 +208,14 @@ The Scoreboard page shows how each harness and requested model has done, to help
 - **Cost per held result** is the total cost of all attempts over those held, and sorts the table. Claude Code costs are nominal on a subscription, and a resumed session can include earlier attempts. Time includes any wait for a free agent slot.
 - **Deleting a run** appends its records to `scores.jsonl` in the Workstream home, so its history stays.
 
+### Comparing models
+
+The Compare page gives one task to 2 to 6 contenders (harness and model, `ladder` included), prefilled from the ladder. `POST /api/compare` (`{task, repo, check, contenders, budget_usd}`) validates them all, then starts one ordinary run for each, each in its own worktree from the same commit, and returns `{id}`, the group. `budget_usd` caps each run, and defaults to the Settings cap.
+
+The workflow is `internal/server/compare.yaml`, embedded like Improve's, with the id `compare`. Each contender is the run's launch agent. An agent does the task without committing, then the check command, if any, runs once. There is no `on_fail`: this measures first-pass quality. **Run again** returns to the page with the same task.
+
+`GET /api/compare/{group}` gives each contender's status, check result, cost, tokens, turns, time, files and lines changed, and error. `GET /api/compare` lists comparisons, newest first. `POST /api/compare/{group}/winner` (`{run}`) marks one finished run as best, in place of any other; an empty `run` clears it. The win is recorded in the scores. The page marks the cheapest passing result, and says that one comparison is weak evidence. Deleting a run removes it from its comparison.
+
 ### Local usage telemetry
 
 Telemetry is off by default and only collected after opting in in Settings. It stays in `telemetry.json` under the Workstream home, with owner-only permissions; there is no upload or tracking identifier. Settings can inspect, export versioned JSON, and clear counts. Disabling retains existing counts until cleared. There is no history backfill.
@@ -357,6 +365,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. |
 | **Improve** | Ask for a small change to Workstream itself, and see recent ones |
+| **Compare** | Give one task to several models, and see which did it, at what cost |
 | **Scoreboard** | How each model has done: held, failed, cost per held result and time |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
 

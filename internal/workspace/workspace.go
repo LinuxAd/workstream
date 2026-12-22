@@ -80,7 +80,8 @@ func InPlace(repo string) (Workspace, error) {
 
 // Worktree checks out a new branch of repo at path, so a run cannot disturb
 // the user's own working copy.
-func Worktree(repo, path, branch string) (Workspace, error) {
+// The branch starts at from, or else at what is checked out.
+func Worktree(repo, path, branch string, from ...string) (Workspace, error) {
 	root, err := repoRoot(repo)
 	if err != nil {
 		return Workspace{}, err
@@ -91,7 +92,7 @@ func Worktree(repo, path, branch string) (Workspace, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return Workspace{}, err
 	}
-	if _, err := Git(root, "worktree", "add", "-q", "-b", branch, path); err != nil {
+	if _, err := Git(root, append([]string{"worktree", "add", "-q", "-b", branch, path}, from...)...); err != nil {
 		return Workspace{}, err
 	}
 	base, err := Snapshot(path)

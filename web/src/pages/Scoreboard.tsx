@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Empty, Labelled, PageFailure } from "../components/ui";
 import { get } from "../lib/api";
 import { duration, money } from "../lib/format";
@@ -31,6 +32,7 @@ export function ScoreboardPage() {
     <div className="page wide">
       <header className="page-head">
         <h1>Scoreboard</h1>
+        <Link to="/compare">Compare models</Link>
       </header>
       <p className="muted">
         How each model has done across all runs. <strong>Held</strong> means the attempt finished and nothing sent it back.{" "}

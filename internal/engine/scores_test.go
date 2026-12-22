@@ -94,9 +94,13 @@ steps:
 	f.e.mu.Lock()
 	f.e.runs["r"].WorkflowID = "compare"
 	f.e.runs["r"].Workspace = workspace.Workspace{Type: "new", Path: "/tmp/w", Repo: "/home/x/project"}
+	f.e.runs["r"].Group = "g"
 	f.e.mu.Unlock()
+	if err := f.e.SetWinner("g", "r"); err != nil {
+		t.Fatal(err)
+	}
 	got := scores(f)
-	if len(got) != 1 || got[0].Outcome != outcomeReworked || got[0].Repo != "project" || got[0].At.Before(now) {
+	if len(got) != 1 || got[0].Outcome != outcomeReworked || got[0].Repo != "project" || got[0].At.Before(now) || got[0].Group != "g" || !got[0].Winner {
 		t.Fatalf("scores = %+v", got)
 	}
 }

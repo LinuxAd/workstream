@@ -167,6 +167,8 @@ export interface Run {
   yolo?: boolean;
   launch_agent?: AgentChoice;
   agent_override?: AgentChoice;
+  group?: string;
+  winner?: boolean;
 }
 
 export interface RunSummary {
@@ -183,6 +185,8 @@ export interface RunSummary {
   cost_usd: number;
   budget_usd?: number;
   parent_run_id?: string;
+  group?: string;
+  winner?: boolean;
   steps: {
     id: string;
     name: string;
@@ -262,6 +266,45 @@ export interface Settings {
 
 /** The workflow id of runs that change Workstream itself. That workflow is built in, so it has no page in the library. */
 export const improveID = "improve";
+
+/** The workflow id of the runs of a comparison. Also built in. */
+export const compareID = "compare";
+
+export interface Contender {
+  run: string;
+  harness: string;
+  model?: string;
+  models?: string[];
+  status: Status;
+  /** Null when there was no check, or it has not run. */
+  passed: boolean | null;
+  cost_usd: number;
+  tokens: number;
+  turns: number;
+  seconds: number;
+  /** Null when the changes could not be read. */
+  files: number | null;
+  added: number;
+  deleted: number;
+  error?: string;
+  winner: boolean;
+}
+
+export interface Comparison {
+  id: string;
+  task: string;
+  check: string;
+  repo: string;
+  contenders: Contender[];
+}
+
+export interface ComparisonSummary {
+  id: string;
+  task: string;
+  repo: string;
+  created_at: string;
+  winner?: string;
+}
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;

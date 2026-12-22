@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const pages = ["/", "/workflows", "/workflows/new", "/improve", "/scoreboard", "/settings"];
+const pages = ["/", "/workflows", "/workflows/new", "/improve", "/compare", "/scoreboard", "/settings"];
 const quiet = 3000; // how long a page is watched after its last request finishes
 const limit = 30_000;
 

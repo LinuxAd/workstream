@@ -44,6 +44,10 @@ type Run struct {
 	// BudgetUSD caps what a root run and its descendants may spend. 0 is no
 	// cap. It is never set on a child run.
 	BudgetUSD float64 `json:"budget_usd,omitempty"`
+	// Group ties together the runs of one comparison. Winner marks the one the
+	// person judged best.
+	Group  string `json:"group,omitempty"`
+	Winner bool   `json:"winner,omitempty"`
 }
 
 // ChildRun tracks one triggered workflow run from a foreach step.
@@ -247,6 +251,8 @@ type Summary struct {
 	BudgetUSD   float64       `json:"budget_usd,omitempty"`
 	ParentRunID string        `json:"parent_run_id,omitempty"`
 	Steps       []StepSummary `json:"steps"`
+	Group       string        `json:"group,omitempty"`
+	Winner      bool          `json:"winner,omitempty"`
 }
 
 type StepSummary struct {
@@ -279,6 +285,7 @@ func (r *Run) summary() Summary {
 		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID, Category: r.Workflow.Category,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
 		ParentRunID: r.ParentRunID, BudgetUSD: r.BudgetUSD, CostUSD: r.cost(),
+		Group: r.Group, Winner: r.Winner,
 	}
 	if r.Workspace.Repo != "" {
 		s.Project = r.Workspace.Repo

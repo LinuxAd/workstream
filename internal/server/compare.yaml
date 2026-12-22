@@ -1,0 +1,36 @@
+name: Compare models
+description: Do one task with each of several models, from the same commit, and check the result.
+category: programming
+
+inputs:
+  - id: task
+    label: Task
+    type: text
+    required: true
+  - id: check
+    label: Check command
+    type: string
+
+workspace: repo
+
+# No on_fail: the point is to measure what each model does first time.
+steps:
+  - id: attempt
+    name: Do the task
+    type: agent
+    permissions: auto
+    timeout_minutes: 30
+    prompt: |
+      Do this task in the repo you are in:
+
+      {{inputs.task}}
+
+      Follow the repo's own instructions (such as AGENTS.md), but do not commit or push: the changes are
+      compared as they are left in this folder. Do not touch files outside it.
+
+  - id: check
+    name: Check
+    type: shell
+    when: inputs.check
+    timeout_minutes: 30
+    run: eval "$INPUT_CHECK"

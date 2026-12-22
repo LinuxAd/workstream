@@ -1,4 +1,4 @@
-import { Hand, Play, Settings, Trophy, Workflow, Wrench } from "lucide-react";
+import { Hand, Play, Settings, Trophy, Workflow, Wrench, Scale } from "lucide-react";
 import { Link, NavLink, Outlet, useMatch } from "react-router-dom";
 import { Empty } from "./components/ui";
 import { tip, Tips } from "./components/Tips";
@@ -25,6 +25,9 @@ export function Layout() {
         </NavLink>
         <NavLink to="/improve" {...tip("Ask for a small change to Workstream itself")}>
           <Wrench size={16} /> Improve
+        </NavLink>
+        <NavLink to="/compare" {...tip("Give one task to several models and compare the results")}>
+          <Scale size={16} /> Compare
         </NavLink>
         <NavLink to="/scoreboard" {...tip("How each model has done across all runs")}>
           <Trophy size={16} /> Scoreboard

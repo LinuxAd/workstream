@@ -74,6 +74,9 @@ func (r *Run) scores() []Score {
 			a := &s.Attempts[i]
 			decision := a.Reason == ReasonYolo
 			reworked := !decision && (next == ReasonCheck || last && (rejected[def.ID] || checkFailed && def.Type == workflow.TypeAgent))
+			// The win goes to the attempt that produced what was judged, not to
+			// earlier rungs of the ladder.
+			winner := r.Winner && !decision && last
 			if !decision {
 				next, last = a.Reason, false
 			}
@@ -86,6 +89,8 @@ func (r *Run) scores() []Score {
 				CostUSD: a.CostUSD, Turns: a.Turns, Seconds: a.FinishedAt.Sub(a.StartedAt).Seconds(),
 				Tokens: a.InputTokens + a.OutputTokens + a.CacheReadTokens + a.CacheCreationTokens,
 				Rung:   a.Rung,
+				Group:  r.Group,
+				Winner: winner,
 			}
 			if decision {
 				sc.Job = "decision"

@@ -110,6 +110,10 @@ func (s *Server) Handler() http.Handler {
 
 	api("GET /api/runs", func(*http.Request) (any, error) { return s.Engine.List(), nil })
 	api("GET /api/scores", s.scores)
+	api("GET /api/compare", s.comparisons)
+	api("POST /api/compare", s.compare)
+	api("GET /api/compare/{group}", s.comparison)
+	api("POST /api/compare/{group}/winner", s.setWinner)
 	api("POST /api/runs", s.startRun)
 	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
@@ -445,9 +449,9 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 }
 
 // worktree gives a run its own checkout and branch of repo.
-func (s *Server) worktree(repo, id, title string) (workspace.Workspace, error) {
+func (s *Server) worktree(repo, id, title string, from ...string) (workspace.Workspace, error) {
 	return workspace.Worktree(repo, filepath.Join(s.Config.Home, "worktrees", id),
-		"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"))
+		"workstream/"+strings.Trim(slug(title, 40)+"-"+id[len(id)-6:], "-"), from...)
 }
 
 // StartChild starts a child workflow run triggered by a foreach step.

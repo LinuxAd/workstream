@@ -3,16 +3,12 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Flow } from "../components/Flow";
 import { ModelInput } from "../components/ModelInput";
+import { type Repo, RepoPicker } from "../components/RepoPicker";
 import { Button, Failure, FieldForm, Labelled, PageFailure, Switch } from "../components/ui";
 import { type Detail, get, post, type Run, type Settings, type Workflow } from "../lib/api";
 import { slug, tilde } from "../lib/format";
 import { commandUsesModel, enforces, harnessLabel, harnessNames, modelChoices, modelHelp } from "../lib/harness";
 import { useLoad, useStore, useTitle } from "../lib/store";
-
-interface Repo {
-  name: string;
-  path: string;
-}
 
 export function StartPage() {
   const { source, name } = useParams();
@@ -55,8 +51,6 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
   const projectName = project ?? slug(subject);
   const missing = inputs.find((f) => f.required && !(values[f.id] ?? f.default ?? "").trim());
   const blocked = missing ? "Fill in what is required first" : w.workspace === "new" && !projectName ? "Name the project" : w.workspace === "repo" && !repo.trim() ? "Choose a repo" : null;
-  const known = repos.some((r) => r.path === repo);
-  const [other, setOther] = useState(repo !== "" && !known);
   const full = w.steps.filter((s) => (s.permissions ?? w.defaults.permissions) === "full" && s.type === "agent");
 
   const usual = w.defaults.harness || settings.config.default_harness;
@@ -122,28 +116,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
         )}
         {w.workspace === "repo" && (
           <>
-            <Labelled label="Repo to work in" required>
-              <select
-                value={other ? "other" : repo}
-                onChange={(e) => {
-                  setOther(e.target.value === "other");
-                  setRepo(e.target.value === "other" ? "" : e.target.value);
-                }}
-              >
-                <option value="">Choose…</option>
-                {repos.map((r) => (
-                  <option key={r.path} value={r.path}>
-                    {r.name}
-                  </option>
-                ))}
-                <option value="other">Somewhere else…</option>
-              </select>
-            </Labelled>
-            {other && (
-              <Labelled label="Path to the repo">
-                <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="~/code/my-project" spellCheck={false} />
-              </Labelled>
-            )}
+            <RepoPicker repos={repos} value={repo} onChange={setRepo} />
             <div className="labelled">
               <Switch tip="Lets you carry on working in the repo while agents work on their own copy" checked={!inPlace} onChange={(v) => setInPlace(!v)}>
                 Keep it separate from my working copy

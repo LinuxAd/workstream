@@ -7,6 +7,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { Layout, NotFound } from "./Layout";
 import { StoreProvider } from "./lib/store";
 import { BuilderPage } from "./pages/Builder";
+import { ComparePage, ComparisonPage } from "./pages/Compare";
 import { ImprovePage } from "./pages/Improve";
 import { RunPage } from "./pages/Run";
 import { RunsPage } from "./pages/Runs";
@@ -26,6 +27,8 @@ const router = createBrowserRouter([
       { path: "/workflows/:source/:name", element: <BuilderPage /> },
       { path: "/start/:source/:name", element: <StartPage /> },
       { path: "/improve", element: <ImprovePage /> },
+      { path: "/compare", element: <ComparePage /> },
+      { path: "/compare/:group", element: <ComparisonPage /> },
       { path: "/scoreboard", element: <ScoreboardPage /> },
       { path: "/settings", element: <SettingsPage /> },
       { path: "*", element: <NotFound /> },
