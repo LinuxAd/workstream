@@ -34,8 +34,8 @@ type Config struct {
 	PiModels        map[string]string  `yaml:"pi_models" json:"pi_models"` // Pi's names for haiku, sonnet and opus
 	Harnesses       map[string]Harness `yaml:"harnesses" json:"harnesses"`
 	MaxParallelFree int                `yaml:"max_parallel_free" json:"max_parallel_free"` // of MaxParallel, how many may use free models
-	// FreeModels replaces openrouter/free for Pi: the first is used, and
-	// OpenRouter falls back through the rest in order.
+	// FreeModels replaces openrouter/free for Pi: the first is used, then each
+	// of the others in order when one is rate limited.
 	FreeModels   []string `yaml:"free_models,omitempty" json:"free_models"`
 	RunBudgetUSD float64  `yaml:"run_budget_usd,omitempty" json:"run_budget_usd"` // cap for new runs; 0 is none
 }

@@ -16,7 +16,8 @@ type Pi struct {
 	// Models maps the names workflows use, such as "opus", to Pi's
 	// provider/model form.
 	Models map[string]string
-	// FreeModels, when set, are used in place of openrouter/free.
+	// FreeModels, when set, are used in place of openrouter/free: the first,
+	// then each of the others when one is rate limited.
 	FreeModels []string
 
 	extension string // a Pi extension to load for this run, set by Run
@@ -86,18 +87,20 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	if err != nil {
 		return Result{}, err
 	}
-	var fallbacks []string
+	var free []string
 	if model == "openrouter/free" && len(p.FreeModels) > 0 {
-		model, fallbacks = p.FreeModels[0], p.FreeModels
+		free = p.FreeModels
+		model, req.Model = free[0], free[0]
+		p.Models = nil
 	}
-	if tier != "" || fallbacks != nil {
-		path, remove, err := routingExtension(tier, fallbacks)
+	if tier != "" {
+		path, remove, err := costTierExtension(tier)
 		if err != nil {
 			return Result{}, err
 		}
 		defer remove()
 		req.Model, p.extension = model, path
-		p.Models = nil // already applied, and must not undo the changes
+		p.Models = nil // already applied, and must not put the tier back
 	}
 	limit := maxOpenRouterRetries
 	if req.FailFast {
@@ -105,24 +108,36 @@ func (p Pi) Run(ctx context.Context, req Request, emit func(Event)) (Result, err
 	}
 	var total Result
 	var models []string
-	for retries := 0; ; retries++ {
+	for retries, next := 0, 1; ; {
 		res, err := p.runOnce(ctx, req, total.CostUSD, &models, emit)
 		total.CostUSD += res.CostUSD
 		total.Turns += res.Turns
 		total.Usage.add(res.Usage)
 		res.CostUSD, res.Turns, res.Usage = total.CostUSD, total.Turns, total.Usage
-		if err == nil || errors.Is(err, ErrBudget) || retries == limit || !strings.HasPrefix(model, "openrouter/") || !retryableRateLimit(err) {
+		if err == nil || errors.Is(err, ErrBudget) || retries == limit && next >= len(free) || !strings.HasPrefix(model, "openrouter/") || !retryableRateLimit(err) {
 			return res, err
 		}
 
-		delay := time.Duration(retries+1) * time.Minute
-		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("OpenRouter returned 429; retrying in %s (%d of %d retries)", delay, retries+1, limit)})
 		if res.SessionID != "" {
 			req.SessionID, req.Fork = res.SessionID, false
 		}
 		if req.SessionID != "" {
 			req.Prompt = "Continue the original task after OpenRouter's rate limit."
 		}
+		// OpenRouter's own "models" fallback did not act on a busy free model
+		// when tried, so go through the list here before waiting.
+		if next < len(free) {
+			emit(Event{Kind: KindNotice, Text: fmt.Sprintf("%s returned 429; trying %s", req.Model, free[next])})
+			req.Model = free[next]
+			next++
+			continue
+		}
+		if len(free) > 0 {
+			req.Model, next = free[0], 1
+		}
+		retries++
+		delay := time.Duration(retries) * time.Minute
+		emit(Event{Kind: KindNotice, Text: fmt.Sprintf("OpenRouter returned 429; retrying in %s (%d of %d retries)", delay, retries, limit)})
 		sleep := p.sleep
 		if sleep == nil {
 			sleep = sleepContext

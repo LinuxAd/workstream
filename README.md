@@ -132,7 +132,7 @@ These use [OpenRouter's routers](https://openrouter.ai/docs/guides/routing/route
 
 Add `@low`, `@medium` or `@high` to either of the first two to favour cheaper or stronger models. Without one, your OpenRouter account's setting applies. The suffix is Workstream's own, so it works here but not in Pi itself.
 
-To avoid the random pick, list up to three free models under **Free models** in Settings, or as `free_models` in `config.yaml`. Pi then uses the first wherever it would use `openrouter/free`, and OpenRouter falls back to the others in order:
+To avoid the random pick, list up to three free models under **Free models** in Settings, or as `free_models` in `config.yaml`. Pi then uses the first wherever it would use `openrouter/free`, and moves to the next as soon as one is rate limited:
 
 ```yaml
 free_models:

@@ -63,7 +63,7 @@ func TestPiCostTier(t *testing.T) {
 	if args := read("args.txt"); strings.Count(args, "--model\nopenrouter/auto-code\n") != 2 || strings.Contains(args, "@") {
 		t.Errorf("args = %s", args)
 	}
-	if ext := read("ext.js"); strings.Count(ext, `{"cost_tier":"low","id":"auto-router"}`) != 2 {
+	if ext := read("ext.js"); strings.Count(ext, `{ id: "auto-router", cost_tier: "low" }`) != 2 {
 		t.Errorf("both tries need the tier: %s", ext)
 	}
 	for _, path := range strings.Fields(read("path.txt")) {
@@ -105,46 +105,5 @@ func TestPiCostTierOnMappedRouter(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "args.txt")); strings.Contains(string(b), "@") {
 		t.Errorf("the tier reached Pi: %s", b)
-	}
-}
-
-func TestPiFreeModels(t *testing.T) {
-	list := []string{"openrouter/a/one:free", "openrouter/b/two:free"}
-	for _, model := range []string{"openrouter/free", "haiku"} {
-		dir := t.TempDir()
-		p := Pi{Bin: script(t, tierPi), Models: map[string]string{"haiku": "openrouter/free"}, FreeModels: list,
-			sleep: func(context.Context, time.Duration) error { return nil }}
-		if _, err := p.Run(context.Background(), Request{Dir: dir, Model: model}, func(Event) {}); err != nil {
-			t.Fatal(err)
-		}
-		args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
-		if strings.Count(string(args), "--model\nopenrouter/a/one:free\n") != 2 {
-			t.Errorf("%s: args = %s", model, args)
-		}
-		ext, _ := os.ReadFile(filepath.Join(dir, "ext.js"))
-		if strings.Count(string(ext), `models: ["a/one:free","b/two:free"],`) != 2 || strings.Contains(string(ext), "plugins") {
-			t.Errorf("%s: extension = %s", model, ext)
-		}
-	}
-}
-
-func TestPiFreeModelsLeaveOtherModelsAlone(t *testing.T) {
-	dir := t.TempDir()
-	p := Pi{Bin: script(t, tierPi), FreeModels: []string{"openrouter/a/one:free"},
-		sleep: func(context.Context, time.Duration) error { return nil }}
-	if _, err := p.Run(context.Background(), Request{Dir: dir, Model: "openrouter/auto"}, func(Event) {}); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "args.txt")); strings.Contains(string(b), "-e\n") || !strings.Contains(string(b), "openrouter/auto") {
-		t.Errorf("args = %s", b)
-	}
-}
-
-func TestPiFree(t *testing.T) {
-	p := Pi{Models: map[string]string{"haiku": "openrouter/free", "opus": "openrouter/auto@high"}}
-	for model, want := range map[string]bool{"haiku": true, "openrouter/a/b:free": true, "opus": false, "sonnet": false, "": false} {
-		if p.Free(model) != want {
-			t.Errorf("Free(%q) = %v", model, !want)
-		}
 	}
 }

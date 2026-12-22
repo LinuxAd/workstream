@@ -330,3 +330,27 @@ func TestPiDoesNotRetryOverItsLimit(t *testing.T) {
 		t.Errorf("res = %+v, err = %v, slept %d times", res, err, slept)
 	}
 }
+
+func TestPiMovesThroughFreeModelsBeforeWaiting(t *testing.T) {
+	dir := t.TempDir()
+	bin := script(t, `n=$(cat count 2>/dev/null || echo 0)
+n=$((n+1)); echo "$n" > count
+while [ $# -gt 0 ]; do [ "$1" = --model ] && echo "$2" >> models.txt; shift; done
+echo '{"type":"session","id":"s1"}'
+if [ "$n" -lt 4 ]; then
+  echo '{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429 busy"}}'
+else
+  echo '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"stopReason":"stop"}}'
+fi`)
+	waits := 0
+	p := Pi{Bin: bin, Models: map[string]string{"haiku": "openrouter/free"}, FreeModels: []string{"openrouter/a:free", "openrouter/b:free"},
+		sleep: func(context.Context, time.Duration) error { waits++; return nil }}
+	res, err := p.Run(context.Background(), Request{Dir: dir, Model: "haiku", FailFast: true}, func(Event) {})
+	if err != nil || res.Output != "done" || waits != 1 {
+		t.Fatalf("res = %+v, err = %v, waits = %d", res, err, waits)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "models.txt"))
+	if want := "openrouter/a:free\nopenrouter/b:free\nopenrouter/a:free\nopenrouter/b:free\n"; string(got) != want {
+		t.Errorf("models = %q, want %q", got, want)
+	}
+}

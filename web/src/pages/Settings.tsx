@@ -74,7 +74,7 @@ function Harnesses({ config, found, save }: { config: Config; found: Record<stri
             ))}
           </div>
           <h3>Free models</h3>
-          <p className="muted">Used in place of openrouter/free: the first one, falling back to the others when it is busy or down. Names look like openrouter/vendor/model:free. Leave blank to let OpenRouter pick at random.</p>
+          <p className="muted">Used in place of openrouter/free: the first one, falling back to the others when it is rate limited. Names look like openrouter/vendor/model:free. Leave blank to let OpenRouter pick at random.</p>
           <div className="decision-fields">
             {["First", "Second", "Third"].map((label, i) => (
               <Labelled key={label} label={label}>
