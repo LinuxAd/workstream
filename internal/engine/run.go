@@ -45,9 +45,10 @@ type Run struct {
 	// cap. It is never set on a child run.
 	BudgetUSD float64 `json:"budget_usd,omitempty"`
 	// Group ties together the runs of one comparison. Winner marks the one the
-	// person judged best.
-	Group  string `json:"group,omitempty"`
-	Winner bool   `json:"winner,omitempty"`
+	// person judged best. KeptCommit records the commit created when kept.
+	Group      string `json:"group,omitempty"`
+	Winner     bool   `json:"winner,omitempty"`
+	KeptCommit string `json:"kept_commit,omitempty"`
 }
 
 // ChildRun tracks one triggered workflow run from a foreach step.

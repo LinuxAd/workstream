@@ -88,4 +88,48 @@ func TestCompare(t *testing.T) {
 	if list = decodeAPI[[]comparisonSummary](t, testAPI(t, h, "GET", "/api/compare", nil, 200)); list[0].Winner != "" {
 		t.Fatalf("cleared = %+v", list)
 	}
+
+	// Keep the passing contender as a new commit on main.
+	waitForRun(t, h, "/api/runs/"+b.Run, func(engine.Run) bool { return true })
+	keep := "/api/compare/" + group + "/keep"
+	testAPI(t, h, "POST", "/api/compare/nope/keep", map[string]string{"run": a.Run}, 404)
+	testAPI(t, h, "POST", keep, map[string]string{"run": "elsewhere"}, 400)
+
+	// Refuse while the repo has uncommitted changes.
+	write(t, filepath.Join(repo, "app.txt"), "dirty\n")
+	testAPI(t, h, "POST", keep, map[string]string{"run": a.Run}, 400)
+	gitIn(t, repo, "checkout", "--", "app.txt")
+
+	kept := decodeAPI[struct {
+		Commit string
+		Branch string
+	}](t, testAPI(t, h, "POST", keep, map[string]string{"run": a.Run}, 200))
+	if kept.Commit == "" || kept.Branch != "main" {
+		t.Fatalf("kept = %+v", kept)
+	}
+	if head := gitIn(t, repo, "rev-parse", "HEAD"); head != kept.Commit {
+		t.Fatalf("HEAD = %q, want %q", head, kept.Commit)
+	}
+	if msg := gitIn(t, repo, "log", "-1", "--format=%B"); msg != "Change it" {
+		t.Fatalf("commit message = %q, want %q", msg, "Change it")
+	}
+	if raw, err := os.ReadFile(filepath.Join(repo, "app.txt")); err != nil || string(raw) != "good\n" {
+		t.Fatalf("app.txt = %q, err = %v", raw, err)
+	}
+	got = decodeAPI[comparisonReply](t, testAPI(t, h, "GET", "/api/compare/"+group, nil, 200))
+	if got.Contenders[0].KeptCommit != kept.Commit || got.Contenders[1].KeptCommit != "" {
+		t.Fatalf("kept_commit = %+v", got.Contenders)
+	}
+
+	// Refuse keeping the same run again.
+	testAPI(t, h, "POST", keep, map[string]string{"run": a.Run}, 400)
+
+	// Refuse a second run whose patch conflicts, leaving the repo clean.
+	testAPI(t, h, "POST", keep, map[string]string{"run": b.Run}, 400)
+	if status := gitIn(t, repo, "status", "--porcelain"); status != "" {
+		t.Fatalf("repo left dirty after conflict: %q", status)
+	}
+	if head := gitIn(t, repo, "rev-parse", "HEAD"); head != kept.Commit {
+		t.Fatalf("HEAD moved after conflict: %q", head)
+	}
 }

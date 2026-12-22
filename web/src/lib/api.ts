@@ -331,6 +331,7 @@ export interface Contender {
   deleted: number;
   error?: string;
   winner: boolean;
+  kept_commit?: string;
 }
 
 export interface Comparison {

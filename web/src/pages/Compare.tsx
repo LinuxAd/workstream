@@ -1,4 +1,4 @@
-import { Play, Plus, Trophy, X } from "lucide-react";
+import { GitCommitHorizontal, Play, Plus, Trophy, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ModelInput } from "../components/ModelInput";
@@ -206,7 +206,27 @@ export function ComparisonPage() {
                     onClick={() => attempt(() => post(`/compare/${group}/winner`, { run: c.winner ? "" : c.run }))}
                   >
                     Best
-                  </Button>
+                  </Button>{" "}
+                  {c.kept_commit ? (
+                    <span className="muted" title={`Committed as ${c.kept_commit}`}>
+                      Kept {c.kept_commit.slice(0, 7)}
+                    </span>
+                  ) : (
+                    <Button
+                      icon={GitCommitHorizontal}
+                      tip={
+                        c.status === "pending" || c.status === "running" || c.status === "waiting"
+                          ? "Wait for the run to finish before keeping it"
+                          : c.files === 0
+                            ? "No changes to keep"
+                            : "Commit these changes as a new commit on the repo's current branch"
+                      }
+                      disabled={c.status === "pending" || c.status === "running" || c.status === "waiting" || c.files === 0}
+                      onClick={() => attempt(() => post(`/compare/${group}/keep`, { run: c.run }))}
+                    >
+                      Keep
+                    </Button>
+                  )}
                 </td>
               </tr>
             ))}

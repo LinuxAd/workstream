@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
@@ -172,25 +173,26 @@ func (s *Server) comparisons(*http.Request) (any, error) {
 }
 
 type contender struct {
-	Run     string        `json:"run"`
-	Harness string        `json:"harness"`
-	Model   string        `json:"model,omitempty"` // as requested
-	Models  []string      `json:"models,omitempty"`
-	Status  engine.Status `json:"status"`
-	Passed  *bool         `json:"passed"` // nil when there was no check, or it has not run
-	CostUSD float64       `json:"cost_usd"`
-	Tokens  int           `json:"tokens"`
-	Turns   int           `json:"turns"`
-	Seconds float64       `json:"seconds"` // of finished attempts at the task
-	Files   *int          `json:"files"`   // nil if the changes could not be read
-	Added   int           `json:"added"`
-	Deleted int           `json:"deleted"`
-	Error   string        `json:"error,omitempty"`
-	Winner  bool          `json:"winner"`
+	Run        string        `json:"run"`
+	Harness    string        `json:"harness"`
+	Model      string        `json:"model,omitempty"` // as requested
+	Models     []string      `json:"models,omitempty"`
+	Status     engine.Status `json:"status"`
+	Passed     *bool         `json:"passed"` // nil when there was no check, or it has not run
+	CostUSD    float64       `json:"cost_usd"`
+	Tokens     int           `json:"tokens"`
+	Turns      int           `json:"turns"`
+	Seconds    float64       `json:"seconds"` // of finished attempts at the task
+	Files      *int          `json:"files"`   // nil if the changes could not be read
+	Added      int           `json:"added"`
+	Deleted    int           `json:"deleted"`
+	Error      string        `json:"error,omitempty"`
+	Winner     bool          `json:"winner"`
+	KeptCommit string        `json:"kept_commit,omitempty"`
 }
 
 func contend(r engine.Run) contender {
-	c := contender{Run: r.ID, Status: r.Status, Winner: r.Winner}
+	c := contender{Run: r.ID, Status: r.Status, Winner: r.Winner, KeptCommit: r.KeptCommit}
 	if r.LaunchAgent != nil {
 		c.Harness, c.Model = r.LaunchAgent.Harness, r.LaunchAgent.Model
 	}
@@ -264,4 +266,96 @@ func (s *Server) setWinner(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return nil, s.Engine.SetWinner(r.PathValue("group"), in.Run)
+}
+
+func (s *Server) keepComparison(r *http.Request) (any, error) {
+	// A keep request owns the destination index until it commits or rolls back.
+	s.compareKeepMu.Lock()
+	defer s.compareKeepMu.Unlock()
+
+	in, err := body[struct {
+		Run string `json:"run"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	group := r.PathValue("group")
+	_, groups, err := s.comparisonRuns()
+	if err != nil {
+		return nil, err
+	}
+	runs := groups[group]
+	if len(runs) == 0 {
+		return nil, engine.ErrNotFound
+	}
+	var target *engine.Run
+	for i := range runs {
+		if runs[i].ID == in.Run {
+			target = &runs[i]
+			break
+		}
+	}
+	switch {
+	case target == nil:
+		return nil, errors.New("That run is not part of this comparison")
+	case target.Status == engine.Pending || target.Status == engine.Running || target.Status == engine.Waiting:
+		return nil, errors.New("Wait for the run to finish before keeping it")
+	case target.KeptCommit != "":
+		return nil, errors.New("This run has already been kept")
+	case target.Workspace.Repo == "" || target.Workspace.Base == "":
+		return nil, errors.New("This run has no repository changes to keep")
+	}
+	repo := target.Workspace.Repo
+	if status, err := workspace.Git(repo, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"); err != nil {
+		return nil, err
+	} else if status != "" {
+		return nil, errors.New("Commit or stash uncommitted changes in the repo before keeping a result")
+	}
+	tree, err := workspace.Snapshot(target.Workspace.Path)
+	if err != nil {
+		return nil, err
+	}
+	if tree == target.Workspace.Base {
+		return nil, errors.New("This run has no changes to keep")
+	}
+	patchFile, err := os.CreateTemp("", "workstream-keep-*.patch")
+	if err != nil {
+		return nil, err
+	}
+	patchPath := patchFile.Name()
+	patchFile.Close()
+	defer os.Remove(patchPath)
+
+	if _, err := workspace.Git(target.Workspace.Path, "diff", "--output="+patchPath, "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", target.Workspace.Base, tree); err != nil {
+		return nil, err
+	}
+	if _, err := workspace.Git(repo, "apply", "--check", "--index", patchPath); err != nil {
+		return nil, fmt.Errorf("The changes do not apply cleanly to the repo: %w", err)
+	}
+	if _, err := workspace.Git(repo, "apply", "--index", patchPath); err != nil {
+		return nil, err
+	}
+	msg := strings.TrimSpace(target.Inputs["task"])
+	if msg == "" {
+		msg = target.Title
+	}
+	if _, err := workspace.Git(repo, "commit", "-q", "-m", msg); err != nil {
+		if _, rollbackErr := workspace.Git(repo, "apply", "--reverse", "--index", patchPath); rollbackErr != nil {
+			return nil, fmt.Errorf("commit failed: %v; could not undo the applied changes: %w", err, rollbackErr)
+		}
+		return nil, err
+	}
+	commit, err := workspace.Git(repo, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	branch, _ := workspace.Git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if err := s.Engine.SetKeptCommit(group, target.ID, commit); err != nil {
+		return nil, err
+	}
+	out := map[string]string{"commit": commit}
+	if branch != "" {
+		out["branch"] = branch
+	}
+	return out, nil
 }

@@ -215,6 +215,22 @@ func (e *Engine) SetWinner(group, runID string) error {
 	return nil
 }
 
+// SetKeptCommit records the commit created when a comparison run is kept.
+func (e *Engine) SetKeptCommit(group, runID, commit string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, r := range e.runs {
+		if group != "" && r.Group == group && r.ID == runID {
+			r.KeptCommit = commit
+			e.save(r)
+			sum := e.summary(r)
+			e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 // StartChild begins a run triggered by a foreach step in a parent run.
 func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch ...*AgentChoice) error {
 	var choice *AgentChoice

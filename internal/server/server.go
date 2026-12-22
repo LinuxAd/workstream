@@ -44,6 +44,7 @@ type Server struct {
 	MetricsToken  string
 	Telemetry     *telemetry.Store
 	settingsMu    sync.Mutex
+	compareKeepMu sync.Mutex
 	claudeUsageMu sync.Mutex
 	claudeUsage   *harness.ClaudeUsageStore
 }
@@ -118,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/compare", s.compare)
 	api("GET /api/compare/{group}", s.comparison)
 	api("POST /api/compare/{group}/winner", s.setWinner)
+	api("POST /api/compare/{group}/keep", s.keepComparison)
 	api("POST /api/runs", s.startRun)
 	api("GET /api/runs/{run}", func(r *http.Request) (any, error) { return s.Engine.Get(r.PathValue("run")) })
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })

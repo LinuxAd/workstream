@@ -220,6 +220,8 @@ The workflow is `internal/server/compare.yaml`, embedded like Improve's, with th
 
 `GET /api/compare/{group}` gives each contender's status, check result, cost, tokens, turns, time, files and lines changed, and error. `GET /api/compare` lists comparisons, newest first. `POST /api/compare/{group}/winner` (`{run}`) marks one finished run as best, in place of any other; an empty `run` clears it. The win is recorded in the scores. The page marks the cheapest passing result, and says that one comparison is weak evidence. Deleting a run removes it from its comparison.
 
+**Keep** saves a finished contender’s changes as a new local commit in the original repository, independently of the winner. `POST /api/compare/{group}/keep` (`{run}`) applies the contender’s changes since the shared starting commit to the repository’s current checkout and returns `{commit, branch}` (`branch` is omitted on a detached HEAD). The checkout must be clean and the changes must apply without conflicts. The contender’s `kept_commit` appears in the comparison results, and that contender cannot be kept again.
+
 ### Local usage telemetry
 
 Telemetry is off by default and only collected after opting in in Settings. It stays in `telemetry.json` under the Workstream home, with owner-only permissions; there is no upload or tracking identifier. Settings can inspect, export versioned JSON, and clear counts. Disabling retains existing counts until cleared. There is no history backfill.

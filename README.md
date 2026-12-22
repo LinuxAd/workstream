@@ -225,7 +225,7 @@ scrape_configs:
 
 ## Compare models
 
-The **Compare** page gives one task to two to six models at once, each in its own worktree from the same commit, and runs your check command on each result. It shows cost, time, tokens and lines changed side by side; mark the best one and it counts on the Scoreboard. One comparison is weak evidence, because results vary between runs.
+The **Compare** page gives one task to two to six models at once, each in its own worktree from the same commit, and runs your check command on each result. It shows cost, time, tokens and lines changed side by side; mark the best one and it counts on the Scoreboard. Choose **Keep** on a finished contender to commit its changes to the original repository’s current branch without marking it the winner. The checkout must be clean and the changes must apply without conflicts. One comparison is weak evidence, because results vary between runs.
 
 ## Improve Workstream itself
 
