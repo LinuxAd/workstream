@@ -59,7 +59,7 @@ func (s *Server) improvable(*http.Request) (any, error) {
 	return map[string]string{"repo": repo}, nil
 }
 
-// improve starts a run that changes Workstream itself, without stopping for anyone.
+// improve starts a run that changes Workstream itself, stopping once for approval of the diff.
 func (s *Server) improve(r *http.Request) (any, error) {
 	in, err := body[struct {
 		Request string `json:"request"`
@@ -84,7 +84,7 @@ func (s *Server) improve(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.StartWithMode(id, title, improveID, w, inputs, ws, nil, true); err != nil {
+	if err := s.Engine.Start(id, title, improveID, w, inputs, ws); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil

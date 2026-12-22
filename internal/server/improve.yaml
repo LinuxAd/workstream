@@ -1,5 +1,5 @@
 name: Improve Workstream
-description: Make a small change to Workstream itself, check it, then land it on main, push it and install it.
+description: Make a small change to Workstream itself, check it and show you the diff, then land it on main, push it and install it.
 category: programming
 
 inputs:
@@ -15,7 +15,7 @@ steps:
     name: Make the change
     type: agent
     harness: pi
-    model: openrouter/free
+    model: openrouter/auto-code@low
     effort: low
     permissions: auto
     timeout_minutes: 20
@@ -42,6 +42,13 @@ steps:
     timeout_minutes: 30
     run: make test build smoke
     on_fail: { retry: change, max: 2 }
+
+  - id: approve
+    name: Approve the change
+    type: handoff
+    message: The checks pass. Read the diff under Changes. Approving pushes it to the public main branch and installs it.
+    show: [.workstream/message.txt]
+    revise: change
 
   - id: rebase
     name: Commit and rebase

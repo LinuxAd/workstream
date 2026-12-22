@@ -33,7 +33,7 @@ export function ImprovePage() {
     <div className="page">
       <header>
         <h1>Improve Workstream</h1>
-        <p className="lede">Ask for a small change to this app. One quick, cheap agent makes it, with no plan and no questions. For anything bigger, run a normal workflow on the repo.</p>
+        <p className="lede">Ask for a small change to this app. One quick, cheap agent makes it, with no plan, then shows you the diff. For anything bigger, run a normal workflow on the repo.</p>
       </header>
       {problem && <Failure>{problem}</Failure>}
       <form
@@ -45,7 +45,7 @@ export function ImprovePage() {
       >
         <Labelled
           label="What should change?"
-          help={`If the tests and a browser check pass, the change is committed to main in ${data?.repo ? tilde(data.repo) : "your copy of the repo"}, pushed to origin/main, and installed without anyone reviewing it. Restart Workstream to use it.`}
+          help={`If the tests and a browser check pass, you approve the diff. The change is then committed to main in ${data?.repo ? tilde(data.repo) : "your copy of the repo"}, pushed to origin/main, and installed. Restart Workstream to use it.`}
         >
           <AutoTextarea autoFocus rows={4} value={request} placeholder="Show the branch name on each run in the list" onChange={(e) => setRequest(e.target.value)} />
         </Labelled>

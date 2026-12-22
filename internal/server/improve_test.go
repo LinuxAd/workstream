@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +70,7 @@ func readLog(t *testing.T, path string) string {
 	return strings.Join(strings.Fields(string(b)), " ")
 }
 
-func TestImproveRunsUnattendedToMain(t *testing.T) {
+func TestImproveLandsOnceApproved(t *testing.T) {
 	h, home := newServer(t)
 	projects := t.TempDir()
 	repo := filepath.Join(projects, "ws")
@@ -87,15 +88,22 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 
 	const request = "Say \"hi\"; $(touch pwned) `touch pwned`\nand more"
 	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", map[string]string{"request": request}, 200))
-	run := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+	approvable := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+	if approvable.Status != engine.Waiting {
+		t.Fatalf("run %s, want it to wait for approval", approvable.Status)
+	}
+	if got := gitIn(t, repo, "log", "--format=%s"); got != "start" {
+		t.Errorf("history of main before approval: %q", got)
+	}
+	run := approveImprove(t, h, started.ID)
 	if run.Status != engine.Succeeded {
 		t.Fatalf("run %s: %+v %+v", run.Status, run.Steps["check"], run.Steps["land"])
 	}
-	if !run.Yolo || run.WorkflowID != improveID || run.Inputs["request"] != request || run.Workspace.Repo == "" || run.Workspace.Path != filepath.Join(home, "worktrees", started.ID) {
+	if run.Yolo || run.WorkflowID != improveID || run.Inputs["request"] != request || run.Workspace.Repo == "" || run.Workspace.Path != filepath.Join(home, "worktrees", started.ID) {
 		t.Errorf("unexpected run: %+v", run)
 	}
-	if a := run.Steps["change"].Attempts[0]; a.Harness != "pi" || a.Model != "openrouter/free" {
-		t.Errorf("change agent = %s/%s, want pi/openrouter/free", a.Harness, a.Model)
+	if a := run.Steps["change"].Attempts[0]; a.Harness != "pi" || a.Model != "openrouter/auto-code@low" {
+		t.Errorf("change agent = %s/%s, want pi/openrouter/auto-code@low", a.Harness, a.Model)
 	}
 	if got := gitIn(t, repo, "log", "--format=%s"); got != "feat: tweak\nstart" {
 		t.Errorf("history of main: %q", got)
@@ -107,12 +115,22 @@ func TestImproveRunsUnattendedToMain(t *testing.T) {
 	if got := gitIn(t, repo, "show", "--name-only", "--format=", "HEAD"); got != "app.txt" {
 		t.Errorf("committed files: %q", got)
 	}
-	if b, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(b) != "openrouter/free\n" {
-		t.Errorf("app.txt = %q, want the free router's name", b)
+	if b, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(b) != "openrouter/auto-code@low\n" {
+		t.Errorf("app.txt = %q, want the pinned model's name", b)
 	}
 	if got := readLog(t, log); got != "test build smoke install" {
 		t.Errorf("make targets: %s", got)
 	}
+}
+
+// approveImprove waits for the diff to be ready, approves it, and returns the
+// run at its next stop.
+func approveImprove(t *testing.T, h http.Handler, id string) engine.Run {
+	t.Helper()
+	stopped := func(r engine.Run) bool { return r.Status != engine.Running }
+	waitForRun(t, h, "/api/runs/"+id, stopped)
+	testAPI(t, h, "POST", "/api/runs/"+id+"/steps/approve/approve", map[string]string{}, 200)
+	return waitForRun(t, h, "/api/runs/"+id, stopped)
 }
 
 func TestImproveRefusals(t *testing.T) {
@@ -170,7 +188,8 @@ func TestImproveSendsConflictsBack(t *testing.T) {
 	testAPI(t, h, "PUT", "/api/settings", settings, 200)
 
 	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", map[string]string{"request": "x"}, 200))
-	run := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+	approveImprove(t, h, started.ID) // sent back by the conflict, so the new diff needs approval too
+	run := approveImprove(t, h, started.ID)
 	if run.Status != engine.Succeeded || len(run.Steps["change"].Attempts) != 2 {
 		t.Fatalf("run %s: %+v %+v", run.Status, run.Steps["rebase"], run.Steps["land"])
 	}

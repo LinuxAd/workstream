@@ -271,16 +271,17 @@ workstream cancel <run>
 
 ### Improving Workstream
 
-The Improve page takes a request in a text box and starts a run that changes Workstream's own code: small, cheap and unattended, with no plan, review or handoff. `POST /api/improve` (`{request}`) starts it, always in yolo mode and in a separate worktree. `GET /api/improve` gives the checkout it would change, or the `problem` that prevents it.
+The Improve page takes a request in a text box and starts a run that changes Workstream's own code: small and cheap, with no plan or agent review, and one handoff to approve the diff. `POST /api/improve` (`{request}`) starts it in a separate worktree. `GET /api/improve` gives the checkout it would change, or the `problem` that prevents it.
 
 The workflow is `internal/server/improve.yaml`, embedded in the binary so that the page works whatever sources are set up **(call)**. It is not in the library, its id is `improve` with no source, and the command line cannot start it. **Run again** returns to the page with the same request.
 
 - **Which repo.** The most recently used clone in the projects folder whose `go.mod` names this module. It must be on `main`, because the run branches from what is checked out. Uncommitted work there is not included.
-- **Change.** One Pi agent step with `openrouter/free` at low effort. It also writes the commit message.
+- **Change.** One Pi agent step with `openrouter/auto-code@low` at low effort. Free models proved too unreliable for this **(call)**. It also writes the commit message.
 - **Check.** `make test build smoke`, with up to two loops back to the agent. `make smoke` loads the main pages in headless Chrome against a separate copy of the app, and fails if one does not draw or writes to the console, watching each until its requests have finished and a few seconds beyond.
+- **Approve.** A person reads the diff, and can send it back with changes. If a later conflict goes back to the agent, the new diff needs approval too.
 - **Commit and rebase.** Makes one commit, without AI attribution lines. If `main` has moved on, it rebases and repeats the checks. A rebase that fails, such as on a conflict, is undone and sent back to the agent to resolve, as are failed checks, up to twice.
 - **Land.** A separate step, so that failures an agent cannot fix, such as a rejected push, are never sent to one. Before fast-forwarding the checkout's `main`, it verifies that `origin/main` matches the run commit's parent (or the run commit itself), so it won't publish unrelated local commits. It pushes the run commit to `origin/main` without forcing, then runs `make install`. A failed push stops the step before installation; rerunning after an error resumes without re-landing or re-pushing a completed change. It never lands a rebased change that has not passed the checks.
-- **Unreviewed (call).** The page warns that nobody reviews the change before it is pushed and installed. The app does not restart itself, as that would interrupt other runs.
+- **Reviewed once (call).** Nothing reaches the public `main` until the diff is approved, though turning on yolo mode for the run hands that decision to an agent. The app does not restart itself, as that would interrupt other runs.
 
 ### Terminals
 
