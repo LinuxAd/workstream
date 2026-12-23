@@ -311,6 +311,17 @@ func (w Workspace) Exists(path string) bool {
 	return err == nil
 }
 
+// Stat returns file metadata for a workspace-relative path using os.Root,
+// rejecting paths and symlinks that escape the workspace.
+func (w Workspace) Stat(path string) (os.FileInfo, error) {
+	root, err := os.OpenRoot(w.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Stat(path)
+}
+
 // CopyScaffold copies all regular files from src into the workspace, preserving
 // relative directories and file permissions while skipping .git/. Symlinks and
 // paths escaping src or the workspace are rejected. When allowOverwrite is

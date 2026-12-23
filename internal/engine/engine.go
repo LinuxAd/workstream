@@ -32,6 +32,7 @@ var (
 	errInterrupted = errors.New("Interrupted because Workstream stopped. Continue to pick up where it left off.")
 	errCancelled   = errors.New("Cancelled")
 	errCheck       = errors.New("check failed")
+	errPreflight   = errors.New("pre-flight check failed")
 )
 
 // Update is sent to listeners when something changes. Exactly one of Run and
@@ -881,13 +882,9 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		Permissions: settings.Permissions, Integrations: settings.Integrations,
 		FailFast: a.Rung < a.Rungs,
 	}
-	ctxEntries, err := r.stepContextEntries(def, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	ctxPrompt := formatContextPrompt(def, ctxEntries)
 	contractText := ""
 	doNotLoad := def.DoNotLoad
+	var parsedContract *workflow.Contract
 	if def.Contract != "" {
 		raw, err := r.Workspace.ReadFile(def.Contract)
 		if err != nil {
@@ -897,9 +894,21 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			return nil, fmt.Errorf("contract %s is not valid UTF-8", def.Contract)
 		}
 		contract := workflow.ParseContract(def.Contract, string(raw))
+		parsedContract = &contract
 		contractText = contract.Text
 		doNotLoad = mergeStrings(def.DoNotLoad, contract.DoNotLoad)
 	}
+	if err := checkInputs(r.Workspace, def, parsedContract); err != nil {
+		return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
+			emit(harness.Event{Kind: harness.KindError, Text: err.Error()})
+			return harness.Result{}, err
+		}, nil
+	}
+	ctxEntries, err := r.stepContextEntries(def, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	ctxPrompt := formatContextPrompt(def, ctxEntries)
 	start := r.startPromptWithContract(def, contractText, doNotLoad)
 	// What to send when the step has no conversation to carry on.
 	fresh := start
@@ -1148,7 +1157,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 	}
 	// A FAIL verdict is the judge doing its job, not a reason to replace it.
 	// A stronger model would only spend more past a spending limit.
-	if def.Type == workflow.TypeAgent && !errors.Is(err, errCheck) && !errors.Is(err, harness.ErrBudget) {
+	if def.Type == workflow.TypeAgent && !errors.Is(err, errCheck) && !errors.Is(err, errPreflight) && !errors.Is(err, harness.ErrBudget) {
 		e.escalate(s)
 	}
 	e.advance(r)

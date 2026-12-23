@@ -100,7 +100,7 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 | Setting | Meaning |
 |---|---|
 | `prompt` | Required unless `contract` is set. What to do |
-| `contract` | Workspace-relative markdown contract file read at attempt start in place of `prompt` (mutually exclusive with `prompt`). Its `Do NOT load:` line merges into `do_not_load`; `## Inputs` paths are not auto-inlined |
+| `contract` | Workspace-relative markdown contract file read at attempt start in place of `prompt` (mutually exclusive with `prompt`). Its `Do NOT load:` line merges into `do_not_load`; backticked `## Inputs` paths are checked at pre-flight but not auto-inlined |
 | `check_file` | Workspace-relative verdict file (mutually exclusive with `verdict: true`). First non-empty line must be `pass`, `fail`, or `fail: <reason>` |
 | `produces` | Files that must exist afterwards. The next handoff shows them |
 | `session` | Continue a copy of an earlier agent step's conversation when the selected harness owns its latest session; otherwise receive its output as context |
@@ -182,6 +182,16 @@ When Herdr is selected, a workflow containing `foreach` is treated as an orchest
 - Put a handoff where a wrong turn would be expensive: after a plan, and before anything leaves the machine. Let checks and reviewers handle the rest.
 - Have agents write plans and specs to files. Files survive between steps and can be edited at a handoff.
 - Follow building with a shell step that runs the tests, with `on_fail` pointing back to the build step.
+- Before invoking an agent step, Workstream automatically checks every declared workspace-relative working input from `context` and from `## Inputs` in `contract` (requiring non-empty files, or existing readable directories when a path ends with `/`, and rejecting paths or symlinks outside the workspace or inside `.git/`). If any check fails, the step fails straight away without launching the harness and logs every problem with its source (`context` or `contract:<path>`).
+- For deterministic stage verification beyond input existence and size (such as checking links, quotes or frontmatter), add a `shell` step with `on_fail` before advancing:
+
+  ```yaml
+  - id: verify_draft
+    name: Verify draft
+    type: shell
+    run: python3 _tools/links.py stages/02_script/output/script.md && python3 _tools/quotes.py stages/02_script/output/script.md && python3 _tools/frontmatter.py stages/02_script/output/script.md
+    on_fail: { retry: script, max: 2 }
+  ```
 - Give reviewers `permissions: read` and a fresh session, so they judge the work and not the reasoning behind it.
 - Tell a reviewer what is worth failing for. Each round starts with a fresh pair of eyes, and without a clear bar it will always find something new.
 - Several agents editing the same files in parallel will clash. Parallel steps suit reading and researching.
