@@ -67,6 +67,9 @@ type AgentSettings struct {
 	BudgetUSD      float64 `yaml:"budget_usd" json:"budget_usd,omitempty"`
 	// Integrations loads the user's own MCP servers and skills.
 	Integrations bool `yaml:"integrations" json:"integrations,omitempty"`
+	// Handover controls automatic handover injection from preceding steps:
+	// "auto" (default) or "none".
+	Handover string `yaml:"handover,omitempty" json:"handover,omitempty"`
 }
 
 type Step struct {
@@ -84,6 +87,10 @@ type Step struct {
 	Session       string   `yaml:"session" json:"session,omitempty"`
 	Produces      []string `yaml:"produces" json:"produces,omitempty"`
 	Verdict       bool     `yaml:"verdict" json:"verdict,omitempty"`
+	// Context is nil when omitted, which means inherit the workflow's context.
+	// An empty list means no context files, so both must survive in JSON.
+	Context   []string `yaml:"context,omitempty" json:"context"`
+	DoNotLoad []string `yaml:"do_not_load,omitempty" json:"do_not_load,omitempty"`
 
 	// Shell
 	Run string `yaml:"run" json:"run,omitempty"`
@@ -254,6 +261,12 @@ func (w *Workflow) Settings(s *Step) AgentSettings {
 		a.BudgetUSD = d.BudgetUSD
 	}
 	a.Integrations = a.Integrations || d.Integrations
+	if a.Handover == "" {
+		a.Handover = d.Handover
+	}
+	if a.Handover == "" {
+		a.Handover = "auto"
+	}
 	return a
 }
 
@@ -293,6 +306,7 @@ var (
 	fieldTypes  = []string{"string", "text", "select", "boolean", "number"}
 	permissions = []string{"", "read", "edit", "auto", "full"}
 	efforts     = []string{"", "low", "medium", "high", "xhigh", "max"}
+	handovers   = []string{"", "auto", "none"}
 	categories  = []string{"wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"}
 )
 
@@ -330,7 +344,7 @@ func (w *Workflow) validate() []Issue {
 		add("", "defaults: %s", m)
 	}
 	for _, p := range w.Context {
-		if !strings.HasPrefix(p, "~/") && !filepath.IsAbs(p) {
+		if !IsFactoryPath(p) {
 			add("", "context: %q must be a full path or start with ~/", p)
 		}
 	}
@@ -419,6 +433,13 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 				add(s.ID, "produces: %q must be a path inside the workspace", p)
 			}
 		}
+		for _, p := range s.Context {
+			if !IsFactoryPath(p) {
+				if err := ValidateWorkingPath(p); err != nil {
+					add(s.ID, "context: %q %s", p, err)
+				}
+			}
+		}
 	case TypeShell:
 		if strings.TrimSpace(s.Run) == "" {
 			add(s.ID, "Write a command to run")
@@ -455,11 +476,13 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 		notFor(s.Session != "", "session")
 		notFor(len(s.Produces) > 0, "produces")
 		notFor(s.Verdict, "verdict")
+		notFor(s.Context != nil, "context")
+		notFor(len(s.DoNotLoad) > 0, "do_not_load")
 		a := s.AgentSettings
 		if s.Type == TypeShell {
 			a.TimeoutMinutes = 0
 		}
-		notFor(a != AgentSettings{}, "harness, model, effort, permissions, timeout_minutes, budget_usd or integrations")
+		notFor(a != AgentSettings{}, "harness, model, effort, permissions, timeout_minutes, budget_usd, handover or integrations")
 	}
 	if s.Type != TypeShell {
 		notFor(s.Run != "", "run")
@@ -529,6 +552,9 @@ func settingIssues(a AgentSettings) []string {
 	}
 	if !oneOf(a.Effort, efforts) {
 		out = append(out, fmt.Sprintf("effort must be low, medium, high, xhigh or max, not %q", a.Effort))
+	}
+	if !oneOf(a.Handover, handovers) {
+		out = append(out, fmt.Sprintf("handover must be auto or none, not %q", a.Handover))
 	}
 	if a.TimeoutMinutes < 0 || a.BudgetUSD < 0 {
 		out = append(out, "timeout_minutes and budget_usd cannot be negative")

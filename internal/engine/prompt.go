@@ -2,8 +2,12 @@ package engine
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"regexp"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/LinuxAd/workstream/internal/workflow"
 )
@@ -41,25 +45,144 @@ func question(output string) string {
 	return strings.TrimSpace(m[1])
 }
 
+type contextEntry struct {
+	Path    string
+	Text    string
+	Kind    string // "reference" or "working"
+	Overdue string // non-empty when a reference file's review_by date has passed
+}
+
+func (r *Run) findFactoryContext(path string) (workflow.ContextFile, bool) {
+	for _, c := range r.Context {
+		if c.Path == path {
+			return c, true
+		}
+	}
+	for _, c := range r.StepContext {
+		if c.Path == path {
+			return c, true
+		}
+	}
+	return workflow.ContextFile{}, false
+}
+
+func (r *Run) stepContextEntries(def *workflow.Step, now time.Time) ([]contextEntry, error) {
+	if def.Context == nil {
+		entries := make([]contextEntry, 0, len(r.Context))
+		for _, c := range r.Context {
+			entries = append(entries, contextEntry{
+				Path:    c.Path,
+				Text:    c.Text,
+				Kind:    "reference",
+				Overdue: c.Overdue(now),
+			})
+		}
+		return entries, nil
+	}
+
+	entries := make([]contextEntry, 0, len(def.Context))
+	left := int64(workflow.ContextLimit)
+	for _, p := range def.Context {
+		if workflow.IsFactoryPath(p) {
+			c, ok := r.findFactoryContext(p)
+			if !ok {
+				return nil, fmt.Errorf("Context file %s: not loaded at launch", p)
+			}
+			entries = append(entries, contextEntry{
+				Path:    c.Path,
+				Text:    c.Text,
+				Kind:    "reference",
+				Overdue: c.Overdue(now),
+			})
+			continue
+		}
+		b, err := readWorkingContext(r.Workspace.Path, p, left)
+		if err != nil {
+			return nil, fmt.Errorf("Context file %s: %w", p, err)
+		}
+		left -= int64(len(b))
+		entries = append(entries, contextEntry{
+			Path: p,
+			Text: string(b),
+			Kind: "working",
+		})
+	}
+	return entries, nil
+}
+
+func readWorkingContext(rootPath, p string, limit int64) ([]byte, error) {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	// Checked before opening, as opening a pipe would hang.
+	info, err := root.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("it is not a file")
+	}
+	f, err := root.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	switch {
+	case err != nil:
+		return nil, err
+	case int64(len(b)) > limit:
+		return nil, fmt.Errorf("the context files come to more than %d KiB", workflow.ContextLimit>>10)
+	case !utf8.Valid(b):
+		return nil, fmt.Errorf("it is not text")
+	}
+	return b, nil
+}
+
+// formatContextPrompt formats resolved context entries for a new conversation.
+// When def.Context is nil, it preserves the legacy <context file="..."> format
+// byte-for-byte.
+func formatContextPrompt(def *workflow.Step, entries []contextEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("The workflow's owner keeps these files about themselves and how they want work done. Treat them as current, and prefer them to your own assumptions.\n\n")
+	for _, f := range entries {
+		if def.Context == nil {
+			fmt.Fprintf(&b, "<context file=%q>\n%s\n</context>\n", f.Path, strings.TrimSpace(f.Text))
+		} else {
+			fmt.Fprintf(&b, "<context file=%q kind=%q>\n%s\n</context>\n", f.Path, f.Kind, strings.TrimSpace(f.Text))
+		}
+	}
+	return b.String() + "\n"
+}
+
 // contextPrompt gives a new conversation the run's context files. It is empty
 // when there are none.
 func (r *Run) contextPrompt() string {
 	if len(r.Context) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("The workflow's owner keeps these files about themselves and how they want work done. Treat them as current, and prefer them to your own assumptions.\n\n")
-	for _, f := range r.Context {
-		fmt.Fprintf(&b, "<context file=%q>\n%s\n</context>\n", f.Path, strings.TrimSpace(f.Text))
+	entries := make([]contextEntry, len(r.Context))
+	for i, f := range r.Context {
+		entries[i] = contextEntry{Path: f.Path, Text: f.Text, Kind: "reference"}
 	}
-	return b.String() + "\n"
+	return formatContextPrompt(&workflow.Step{}, entries)
 }
 
 // startPrompt is the prompt for a fresh attempt at an agent step.
 func (r *Run) startPrompt(def *workflow.Step) string {
 	var b strings.Builder
-	if h := r.handover(def); h != "" {
-		b.WriteString("Work handed over from the previous steps:\n\n" + h + "\nYour task:\n\n")
+	if r.Workflow.Settings(def).Handover != "none" {
+		if h := r.handover(def); h != "" {
+			b.WriteString("Work handed over from the previous steps:\n\n" + h + "\nYour task:\n\n")
+		}
+	}
+	if len(def.DoNotLoad) > 0 {
+		b.WriteString("Do NOT load or read: " + strings.Join(def.DoNotLoad, ", ") + "\n\n")
 	}
 	b.WriteString(strings.TrimSpace(r.values().Render(def.Prompt)))
 	if len(def.Produces) > 0 {

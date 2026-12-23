@@ -11,9 +11,31 @@ import (
 	"unicode/utf8"
 )
 
-// contextLimit caps the context files of one workflow together, as every agent
+// ContextLimit caps the context files of one workflow together, as every agent
 // step is sent all of them.
-const contextLimit = 256 << 10
+const ContextLimit = 256 << 10
+
+// IsFactoryPath reports whether p names a factory or reference context file
+// (a full path or one starting with ~/).
+func IsFactoryPath(p string) bool {
+	return strings.HasPrefix(p, "~/") || filepath.IsAbs(p)
+}
+
+// ValidateWorkingPath checks that a workspace-relative context path is
+// non-empty, stays inside the workspace root, and does not point inside .git/.
+func ValidateWorkingPath(p string) error {
+	if strings.TrimSpace(p) == "" {
+		return fmt.Errorf("must not be empty")
+	}
+	if !filepath.IsLocal(p) {
+		return fmt.Errorf("must be a path inside the workspace")
+	}
+	clean := filepath.ToSlash(filepath.Clean(p))
+	if first, _, _ := strings.Cut(clean, "/"); strings.EqualFold(first, ".git") {
+		return fmt.Errorf("must not be inside .git/")
+	}
+	return nil
+}
 
 // ContextFile is one of a workflow's context files, as it was when read.
 type ContextFile struct {
@@ -45,7 +67,7 @@ func (f ContextFile) Overdue(now time.Time) string {
 // cannot be read is an error, so that no run starts without what it asked for.
 func LoadContext(paths []string) ([]ContextFile, error) {
 	var files []ContextFile
-	left := int64(contextLimit)
+	left := int64(ContextLimit)
 	for _, p := range paths {
 		b, err := readContext(p, left)
 		if err != nil {
@@ -83,7 +105,7 @@ func readContext(p string, limit int64) ([]byte, error) {
 	case err != nil:
 		return nil, err
 	case int64(len(b)) > limit:
-		return nil, fmt.Errorf("the context files come to more than %d KiB", contextLimit>>10)
+		return nil, fmt.Errorf("the context files come to more than %d KiB", ContextLimit>>10)
 	case !utf8.Valid(b):
 		return nil, fmt.Errorf("it is not text")
 	}

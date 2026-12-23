@@ -25,6 +25,33 @@ func TestContextPaths(t *testing.T) {
 	}
 }
 
+func TestStepContextPaths(t *testing.T) {
+	parse := func(spec string) (*Workflow, []Issue) {
+		return Parse([]byte("name: x\nsteps:\n  - {id: a, type: agent, prompt: hi, " + spec + "}\n"))
+	}
+	if _, issues := parse(`context: ["~/a.md", "/tmp/b.md", "stages/01/notes.md"]`); len(issues) != 0 {
+		t.Errorf("valid mixed step context: %v", issues)
+	}
+	w, issues := parse(`context: []`)
+	if len(issues) != 0 {
+		t.Fatalf("empty step context: %v", issues)
+	}
+	if w.Step("a").Context == nil || len(w.Step("a").Context) != 0 {
+		t.Errorf("context: [] should be non-nil empty slice, got %#v", w.Step("a").Context)
+	}
+	for _, bad := range []string{"", "   ", "../outside.md", "a/../../outside.md", ".git/config", ".git"} {
+		if _, issues := parse(`context: ["` + bad + `"]`); len(issues) != 1 {
+			t.Errorf("%q: want one issue, got %v", bad, issues)
+		}
+	}
+	if err := ValidateWorkingPath("notes/a.md"); err != nil {
+		t.Errorf("ValidateWorkingPath(notes/a.md): %v", err)
+	}
+	if !IsFactoryPath("~/a.md") || !IsFactoryPath("/abs/a.md") || IsFactoryPath("rel/a.md") {
+		t.Errorf("IsFactoryPath returned unexpected result")
+	}
+}
+
 func TestLoadContext(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -43,7 +70,7 @@ func TestLoadContext(t *testing.T) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 
-	big := write("big.md", strings.Repeat("a", contextLimit/2+1))
+	big := write("big.md", strings.Repeat("a", ContextLimit/2+1))
 	for name, paths := range map[string][]string{
 		"missing":   {"~/nope.md"},
 		"folder":    {home},

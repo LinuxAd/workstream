@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -255,5 +256,59 @@ func TestSettingsIntegrations(t *testing.T) {
 		if got := w.Settings(w.Step("a")).Integrations; got != c.want {
 			t.Errorf("%s: integrations = %v", name, got)
 		}
+	}
+}
+
+func TestStepContextAndHandoverValidation(t *testing.T) {
+	// Default handover is "auto"; step overrides defaults.
+	cases := map[string]struct {
+		defaults, step string
+		want           string
+	}{
+		"default":         {"{}", "", "auto"},
+		"defaults none":   {"{handover: none}", "", "none"},
+		"step overrides":  {"{handover: none}", ", handover: auto", "auto"},
+		"step none":       {"{}", ", handover: none", "none"},
+	}
+	for name, c := range cases {
+		w, issues := Parse([]byte("name: X\ndefaults: " + c.defaults + "\nsteps: [{id: a, type: agent, prompt: x" + c.step + "}]"))
+		if len(issues) > 0 {
+			t.Fatalf("%s: %v", name, issues)
+		}
+		if got := w.Settings(w.Step("a")).Handover; got != c.want {
+			t.Errorf("%s: handover = %q, want %q", name, got, c.want)
+		}
+	}
+
+	// JSON round-trip preserves nil vs [] for Step.Context.
+	w, issues := Parse([]byte("name: X\nsteps:\n  - {id: a, type: agent, prompt: x}\n  - {id: b, type: agent, prompt: y, context: []}\n"))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	raw, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Workflow
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Step("a").Context != nil {
+		t.Errorf("omitted context became non-nil after JSON round-trip: %#v", decoded.Step("a").Context)
+	}
+	if decoded.Step("b").Context == nil || len(decoded.Step("b").Context) != 0 {
+		t.Errorf("empty context did not survive JSON round-trip: %#v", decoded.Step("b").Context)
+	}
+
+	// Invalid handover values are rejected.
+	if _, issues := Parse([]byte("name: X\nsteps: [{id: a, type: agent, prompt: x, handover: manual}]")); len(issues) == 0 {
+		t.Errorf("expected issue for invalid handover value")
+	}
+	// context and do_not_load are rejected on shell steps.
+	if _, issues := Parse([]byte("name: X\nsteps: [{id: s, type: shell, run: true, context: []}]")); len(issues) == 0 {
+		t.Errorf("expected issue for context on shell step")
+	}
+	if _, issues := Parse([]byte("name: X\nsteps: [{id: s, type: shell, run: true, do_not_load: [secret.md]}]")); len(issues) == 0 {
+		t.Errorf("expected issue for do_not_load on shell step")
 	}
 }

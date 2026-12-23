@@ -71,6 +71,8 @@ Each entry is a full path or starts with `~/`. The files are read when a run sta
 
 Only agent steps get the files. Shell steps, Yolo decisions and child workflows do not: a child uses its own `context`. The files go to whichever model runs the step, so for private ones set `harness` on each step. A `harness` under `defaults` gives way to the choice made when a run starts.
 
+Individual agent steps can override this with their own `context` list. Omitting it inherits the top-level `context`; setting `context: []` sends none. A step's list may mix factory paths (full path or `~/`, snapshotted at launch) with workspace-relative paths (read right before the step runs, rejecting empty strings, `..` escaping the workspace and `.git/`). Step-scoped entries are tagged with `kind="reference"` or `kind="working"`, and `review_by` notices apply only to that step's factory files.
+
 ## Workspace
 
 | Value | The run works in |
@@ -107,6 +109,9 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 | `timeout_minutes` | Default 60 |
 | `budget_usd` | Stop when the step has cost this much. Claude Code and Pi only: command harnesses report no cost, so neither this nor a run's spending cap can see them |
 | `integrations` | `true` loads the user's own MCP servers and skills, which roughly doubles the starting context. Off by default; `true` on the step or in `defaults` wins. Claude Code only: it does nothing for Pi or command harnesses |
+| `context` | Overrides top-level `context` for this step (`[]` sends none). May mix factory paths (full or `~/`) and workspace-relative files |
+| `do_not_load` | List of paths the prompt explicitly tells the agent not to load or read |
+| `handover` | `auto` (default) or `none` (also allowed in `defaults`). `none` suppresses automatic `<handover>` blocks while keeping explicit `{{steps.<id>.output}}` templates |
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
 

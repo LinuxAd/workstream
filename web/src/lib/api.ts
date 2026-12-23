@@ -32,6 +32,7 @@ export interface AgentSettings {
   timeout_minutes?: number;
   budget_usd?: number;
   integrations?: boolean;
+  handover?: "auto" | "none";
 }
 
 export interface StepDef extends AgentSettings {
@@ -44,6 +45,8 @@ export interface StepDef extends AgentSettings {
   session?: string;
   produces?: string[];
   verdict?: boolean;
+  context?: string[] | null;
+  do_not_load?: string[];
   run?: string;
   on_fail?: { retry: string; max?: number };
   message?: string;

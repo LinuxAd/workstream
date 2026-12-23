@@ -249,9 +249,29 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	if err != nil {
 		return err
 	}
+	seenFactory := map[string]bool{}
+	for _, p := range w.Context {
+		seenFactory[p] = true
+	}
+	var stepFactoryPaths []string
+	for _, s := range w.Steps {
+		if s.Type != workflow.TypeAgent {
+			continue
+		}
+		for _, p := range s.Context {
+			if workflow.IsFactoryPath(p) && !seenFactory[p] {
+				seenFactory[p] = true
+				stepFactoryPaths = append(stepFactoryPaths, p)
+			}
+		}
+	}
+	stepContext, err := workflow.LoadContext(stepFactoryPaths)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	r := &Run{
-		Context: context,
+		Context: context, StepContext: stepContext,
 		ID:      id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
 		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget, Group: group,
@@ -848,13 +868,18 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		Permissions: settings.Permissions, Integrations: settings.Integrations,
 		FailFast: a.Rung < a.Rungs,
 	}
+	ctxEntries, err := r.stepContextEntries(def, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	ctxPrompt := formatContextPrompt(def, ctxEntries)
 	start := r.startPrompt(def)
 	// What to send when the step has no conversation to carry on.
 	fresh := start
 	if def.Session != "" {
 		fresh = "Earlier in this task you reported:\n\n" + r.Steps[def.Session].Output + "\n\n" + start
 	}
-	fresh = r.contextPrompt() + fresh
+	fresh = ctxPrompt + fresh
 	switch {
 	case next == nil:
 		req.Prompt = fresh
@@ -873,7 +898,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			req.SessionID, req.Prompt = session, next.prompt()
 			if next.Reason == ReasonResume {
 				// The session may have ended before its first prompt was saved.
-				req.Prompt += "\n\nFor reference, this was your task:\n\n" + r.contextPrompt() + start
+				req.Prompt += "\n\nFor reference, this was your task:\n\n" + ctxPrompt + start
 			}
 		} else {
 			activity := ""
@@ -887,9 +912,9 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	n := len(s.Attempts) // the index this attempt is about to take
 
 	var overdue []string
-	for _, c := range r.Context {
-		if date := c.Overdue(time.Now()); date != "" {
-			overdue = append(overdue, fmt.Sprintf("Context file %s was due for review on %s", c.Path, date))
+	for _, c := range ctxEntries {
+		if c.Overdue != "" {
+			overdue = append(overdue, fmt.Sprintf("Context file %s was due for review on %s", c.Path, c.Overdue))
 		}
 	}
 
