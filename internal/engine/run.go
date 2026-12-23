@@ -32,6 +32,7 @@ type Run struct {
 	// StepContext holds factory context files named only in step-level context
 	// lists, kept separate so steps that inherit Context never see them.
 	StepContext []workflow.ContextFile `json:"step_context,omitempty"`
+	Scaffold    string                 `json:"scaffold,omitempty"`
 	Workspace   workspace.Workspace    `json:"workspace"`
 	Status      Status                 `json:"status"`
 	CreatedAt   time.Time              `json:"created_at"`

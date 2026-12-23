@@ -310,3 +310,140 @@ func (w Workspace) Exists(path string) bool {
 	_, err = root.Stat(path)
 	return err == nil
 }
+
+// CopyScaffold copies all regular files from src into the workspace, preserving
+// relative directories and file permissions while skipping .git/. Symlinks and
+// paths escaping src or the workspace are rejected. When allowOverwrite is
+// false, any colliding destination path fails before writing anything.
+func (w Workspace) CopyScaffold(src string, allowOverwrite bool) ([]string, error) {
+	info, err := os.Stat(src)
+	if err != nil {
+		return nil, fmt.Errorf("scaffold %s: %w", src, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("scaffold %s is not a directory", src)
+	}
+	evalSrc, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return nil, fmt.Errorf("scaffold %s: %w", src, err)
+	}
+
+	type scaffoldFile struct {
+		rel  string
+		path string
+		mode fs.FileMode
+	}
+	var files []scaffoldFile
+	err = filepath.WalkDir(evalSrc, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(evalSrc, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		slash := filepath.ToSlash(rel)
+		if strings.EqualFold(d.Name(), ".git") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !filepath.IsLocal(rel) {
+			return fmt.Errorf("scaffold path %q escapes source root", slash)
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("scaffold contains unsupported symlink %q", slash)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("scaffold path %q is not a regular file", slash)
+		}
+		files = append(files, scaffoldFile{rel: rel, path: p, mode: fi.Mode().Perm()})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
+
+	root, err := os.OpenRoot(w.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
+	if !allowOverwrite {
+		var collisions []string
+		for _, f := range files {
+			_, err := root.Lstat(f.rel)
+			if err == nil {
+				collisions = append(collisions, filepath.ToSlash(f.rel))
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("checking %s: %w", filepath.ToSlash(f.rel), err)
+			}
+		}
+		if len(collisions) > 0 {
+			return nil, fmt.Errorf("scaffold would overwrite existing files: %s", strings.Join(collisions, ", "))
+		}
+	}
+
+	copied := make([]string, 0, len(files))
+	for _, f := range files {
+		if dir := filepath.Dir(f.rel); dir != "." {
+			if err := mkdirAllRoot(root, dir); err != nil {
+				return nil, err
+			}
+		}
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			return nil, err
+		}
+		out, err := root.OpenFile(f.rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.mode)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := out.Write(data); err != nil {
+			out.Close()
+			return nil, err
+		}
+		if err := out.Chmod(f.mode); err != nil {
+			out.Close()
+			return nil, err
+		}
+		if err := out.Close(); err != nil {
+			return nil, err
+		}
+		copied = append(copied, filepath.ToSlash(f.rel))
+	}
+	return copied, nil
+}
+
+func mkdirAllRoot(root *os.Root, dir string) error {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(dir)), "/")
+	cur := ""
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = cur + "/" + part
+		}
+		err := root.Mkdir(filepath.FromSlash(cur), 0o755)
+		if err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}

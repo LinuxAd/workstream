@@ -43,7 +43,9 @@ type Workflow struct {
 	Defaults    AgentSettings `yaml:"defaults" json:"defaults"`
 	// Context lists files whose text every agent step is given. See LoadContext.
 	Context []string `yaml:"context" json:"context,omitempty"`
-	Steps   []Step   `yaml:"steps" json:"steps"`
+	// Scaffold names a template directory copied into the workspace at run start.
+	Scaffold string `yaml:"scaffold,omitempty" json:"scaffold,omitempty"`
+	Steps    []Step `yaml:"steps" json:"steps"`
 }
 
 // Field is a form field, used for both workflow inputs and handoff forms.
@@ -84,9 +86,11 @@ type Step struct {
 	// Agent
 	AgentSettings `yaml:",inline"`
 	Prompt        string   `yaml:"prompt" json:"prompt,omitempty"`
+	Contract      string   `yaml:"contract,omitempty" json:"contract,omitempty"`
 	Session       string   `yaml:"session" json:"session,omitempty"`
 	Produces      []string `yaml:"produces" json:"produces,omitempty"`
 	Verdict       bool     `yaml:"verdict" json:"verdict,omitempty"`
+	CheckFile     string   `yaml:"check_file,omitempty" json:"check_file,omitempty"`
 	// Context is nil when omitted, which means inherit the workflow's context.
 	// An empty list means no context files, so both must survive in JSON.
 	Context   []string `yaml:"context,omitempty" json:"context"`
@@ -348,6 +352,11 @@ func (w *Workflow) validate() []Issue {
 			add("", "context: %q must be a full path or start with ~/", p)
 		}
 	}
+	if w.Scaffold != "" && !IsFactoryPath(w.Scaffold) {
+		if err := ValidateWorkingPath(w.Scaffold); err != nil {
+			add("", "scaffold: %q %s", w.Scaffold, err)
+		}
+	}
 
 	seen := map[string]bool{}
 	for i, s := range w.Steps {
@@ -416,8 +425,24 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 
 	switch s.Type {
 	case TypeAgent:
-		if strings.TrimSpace(s.Prompt) == "" {
-			add(s.ID, "Write a prompt for the agent")
+		if strings.TrimSpace(s.Prompt) == "" && strings.TrimSpace(s.Contract) == "" {
+			add(s.ID, "Write a prompt or set contract for the agent")
+		}
+		if s.Prompt != "" && s.Contract != "" {
+			add(s.ID, "prompt and contract cannot both be set")
+		}
+		if s.Contract != "" {
+			if err := ValidateWorkingPath(s.Contract); err != nil {
+				add(s.ID, "contract: %q %s", s.Contract, err)
+			}
+		}
+		if s.Verdict && s.CheckFile != "" {
+			add(s.ID, "verdict and check_file cannot both be set")
+		}
+		if s.CheckFile != "" {
+			if err := ValidateWorkingPath(s.CheckFile); err != nil {
+				add(s.ID, "check_file: %q %s", s.CheckFile, err)
+			}
 		}
 		for _, m := range settingIssues(s.AgentSettings) {
 			add(s.ID, "%s", m)
@@ -425,8 +450,8 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 		if s.Session != "" {
 			earlierAgent("session", s.Session)
 		}
-		if s.OnFail != nil && !s.Verdict {
-			add(s.ID, "on_fail on an agent step needs verdict: true")
+		if s.OnFail != nil && !s.Verdict && s.CheckFile == "" {
+			add(s.ID, "on_fail on an agent step needs verdict: true or check_file")
 		}
 		for _, p := range s.Produces {
 			if !localPath(p) {
@@ -446,6 +471,11 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 		}
 		if strings.Contains(s.Run, "{{") && len(references(s.Run)) > 0 {
 			add(s.ID, "Shell steps cannot use {{...}}. Use environment variables such as \"$INPUT_NAME\" or \"$STEP_NAME_OUTPUT\"")
+		}
+		if s.CheckFile != "" {
+			if err := ValidateWorkingPath(s.CheckFile); err != nil {
+				add(s.ID, "check_file: %q %s", s.CheckFile, err)
+			}
 		}
 	case TypeHandoff:
 		if s.Revise != "" {
@@ -473,11 +503,15 @@ func (w *Workflow) validateStep(s *Step, add func(step, format string, args ...a
 
 	if s.Type != TypeAgent {
 		notFor(s.Prompt != "", "prompt")
+		notFor(s.Contract != "", "contract")
 		notFor(s.Session != "", "session")
 		notFor(len(s.Produces) > 0, "produces")
 		notFor(s.Verdict, "verdict")
 		notFor(s.Context != nil, "context")
 		notFor(len(s.DoNotLoad) > 0, "do_not_load")
+		if s.Type != TypeShell {
+			notFor(s.CheckFile != "", "check_file")
+		}
 		a := s.AgentSettings
 		if s.Type == TypeShell {
 			a.TimeoutMinutes = 0

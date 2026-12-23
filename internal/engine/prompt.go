@@ -175,21 +175,32 @@ func (r *Run) contextPrompt() string {
 
 // startPrompt is the prompt for a fresh attempt at an agent step.
 func (r *Run) startPrompt(def *workflow.Step) string {
+	return r.startPromptWithContract(def, "", def.DoNotLoad)
+}
+
+func (r *Run) startPromptWithContract(def *workflow.Step, contractText string, doNotLoad []string) string {
+	promptText := def.Prompt
+	if def.Contract != "" {
+		promptText = contractText
+	}
 	var b strings.Builder
 	if r.Workflow.Settings(def).Handover != "none" {
-		if h := r.handover(def); h != "" {
+		if h := r.handoverWithPrompt(def, promptText); h != "" {
 			b.WriteString("Work handed over from the previous steps:\n\n" + h + "\nYour task:\n\n")
 		}
 	}
-	if len(def.DoNotLoad) > 0 {
-		b.WriteString("Do NOT load or read: " + strings.Join(def.DoNotLoad, ", ") + "\n\n")
+	if len(doNotLoad) > 0 {
+		b.WriteString("Do NOT load or read: " + strings.Join(doNotLoad, ", ") + "\n\n")
 	}
-	b.WriteString(strings.TrimSpace(r.values().Render(def.Prompt)))
+	b.WriteString(strings.TrimSpace(r.values().Render(promptText)))
 	if len(def.Produces) > 0 {
 		b.WriteString("\n\nThese files must exist when you finish: " + strings.Join(def.Produces, ", "))
 	}
 	if def.Verdict {
 		b.WriteString("\n\nThis step is a judgement. End your final message with a line reading exactly \"VERDICT: PASS\" or \"VERDICT: FAIL\". If it fails, say before that line exactly what must change: your message is sent to the agent who will fix it.")
+	}
+	if def.CheckFile != "" {
+		fmt.Fprintf(&b, "\n\nWrite your check verdict to %s. The first non-empty line must be exactly \"pass\" or \"fail: <reason>\".", def.CheckFile)
 	}
 	return b.String()
 }
@@ -198,6 +209,10 @@ func (r *Run) startPrompt(def *workflow.Step) string {
 // through handoffs and skipped steps to the work behind them. Worktree setup is
 // left out: its install logs would only use up tokens.
 func (r *Run) handover(def *workflow.Step) string {
+	return r.handoverWithPrompt(def, def.Prompt)
+}
+
+func (r *Run) handoverWithPrompt(def *workflow.Step, promptText string) string {
 	var b strings.Builder
 	seen := map[string]bool{}
 	var visit func(id string)
@@ -216,7 +231,7 @@ func (r *Run) handover(def *workflow.Step) string {
 			return
 		}
 		body := s.Output
-		if strings.Contains(strings.ReplaceAll(def.Prompt, " ", ""), "{{steps."+id+".output}}") {
+		if strings.Contains(strings.ReplaceAll(promptText, " ", ""), "{{steps."+id+".output}}") {
 			body = ""
 		}
 		for _, f := range d.Fields {

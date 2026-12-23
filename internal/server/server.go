@@ -468,6 +468,9 @@ func (s *Server) prepareRun(in runRequest) (*preparedRun, error) {
 	if _, err := workflow.LoadContext(d.Workflow.Context); err != nil {
 		return nil, err
 	}
+	if d.Workflow.Scaffold != "" {
+		d.Workflow.Scaffold = resolveScaffold(&d)
+	}
 
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:
@@ -492,6 +495,17 @@ func (s *Server) prepareRun(in runRequest) (*preparedRun, error) {
 		inPlace:     in.InPlace,
 		yolo:        in.Yolo,
 	}, nil
+}
+
+func resolveScaffold(d *library.Detail) string {
+	if d.Workflow.Scaffold == "" {
+		return ""
+	}
+	if workflow.IsFactoryPath(d.Workflow.Scaffold) {
+		return config.Expand(d.Workflow.Scaffold)
+	}
+	sourceDir := filepath.Dir(filepath.Dir(d.Path))
+	return filepath.Join(sourceDir, filepath.FromSlash(d.Workflow.Scaffold))
 }
 
 func (s *Server) launchRun(in runRequest) (string, error) {
@@ -558,6 +572,9 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 	// Checked before a workspace is made, which would otherwise be left behind.
 	if _, err := workflow.LoadContext(d.Workflow.Context); err != nil {
 		return "", err
+	}
+	if d.Workflow.Scaffold != "" {
+		d.Workflow.Scaffold = resolveScaffold(&d)
 	}
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:

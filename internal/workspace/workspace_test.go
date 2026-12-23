@@ -173,3 +173,70 @@ func TestFilesAreConfined(t *testing.T) {
 		t.Errorf("%q %v", b, err)
 	}
 }
+
+func TestCopyScaffold(t *testing.T) {
+	src := t.TempDir()
+	write(t, src, "stages/01/CONTEXT.md", "# Stage 1\n")
+	write(t, src, "scripts/run.sh", "#!/bin/sh\necho ok\n")
+	if err := os.Chmod(filepath.Join(src, "scripts/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, src, ".git/config", "ignored")
+	write(t, src, "stages/.git/ignored", "ignored")
+
+	// Clean copy into a new workspace skips .git/ and preserves permissions.
+	ws, err := New("new", filepath.Join(t.TempDir(), "ws"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := ws.CopyScaffold(src, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"scripts/run.sh", "stages/01/CONTEXT.md"}
+	if len(copied) != len(want) {
+		t.Fatalf("copied = %v, want %v", copied, want)
+	}
+	for i := range want {
+		if copied[i] != want[i] {
+			t.Errorf("copied[%d] = %q, want %q", i, copied[i], want[i])
+		}
+	}
+	if ws.Exists(".git/config") {
+		if b, _ := ws.ReadFile(".git/config"); string(b) == "ignored" {
+			t.Error(".git/config was copied from scaffold")
+		}
+	}
+	fi, err := os.Stat(filepath.Join(ws.Path, "scripts/run.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o755 {
+		t.Errorf("run.sh mode = %o, want 755", fi.Mode().Perm())
+	}
+
+	// Collision refused without partial write when allowOverwrite is false.
+	target := t.TempDir()
+	write(t, target, "stages/01/CONTEXT.md", "existing")
+	wsRepo := Workspace{Type: "repo", Path: target}
+	if _, err := wsRepo.CopyScaffold(src, false); err == nil || !strings.Contains(err.Error(), "stages/01/CONTEXT.md") {
+		t.Fatalf("expected collision error naming stages/01/CONTEXT.md, got %v", err)
+	}
+	if wsRepo.Exists("scripts/run.sh") {
+		t.Error("partial write occurred after collision error")
+	}
+	if b, err := wsRepo.ReadFile("stages/01/CONTEXT.md"); err != nil || string(b) != "existing" {
+		t.Errorf("existing file modified: %q %v", b, err)
+	}
+
+	// Symlink in scaffold is rejected.
+	outside := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(outside, []byte("secret"), 0o600)
+	badSrc := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(badSrc, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.CopyScaffold(badSrc, true); err == nil {
+		t.Error("expected error for symlink in scaffold")
+	}
+}

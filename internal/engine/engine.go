@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/LinuxAd/workstream/internal/harness"
 	"github.com/LinuxAd/workstream/internal/telemetry"
@@ -269,9 +270,18 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	if err != nil {
 		return err
 	}
+	if w.Scaffold != "" {
+		scaffoldSrc := expandHome(w.Scaffold)
+		if _, err := ws.CopyScaffold(scaffoldSrc, ws.Type != workflow.WorkspaceRepo); err != nil {
+			return err
+		}
+		if ws.Base, err = workspace.Snapshot(ws.Path); err != nil {
+			return err
+		}
+	}
 	now := time.Now()
 	r := &Run{
-		Context: context, StepContext: stepContext,
+		Context: context, StepContext: stepContext, Scaffold: w.Scaffold,
 		ID:      id, Title: title, WorkflowID: workflowID, Workflow: withSetup(w, ws), Inputs: inputs, Workspace: ws,
 		CreatedAt: now, Steps: map[string]*Step{},
 		ParentRunID: parentID, ParentStep: parentStep, LaunchAgent: launch, BudgetUSD: budget, Group: group,
@@ -544,6 +554,9 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			err = fmt.Errorf("%w: the command exited with code %d", errCheck, exit.ExitCode())
+		}
+		if err == nil && def.CheckFile != "" {
+			err = checkFileVerdict(r.Workspace, def.CheckFile, "The step")
 		}
 		return res, err
 	}
@@ -873,7 +886,21 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		return nil, err
 	}
 	ctxPrompt := formatContextPrompt(def, ctxEntries)
-	start := r.startPrompt(def)
+	contractText := ""
+	doNotLoad := def.DoNotLoad
+	if def.Contract != "" {
+		raw, err := r.Workspace.ReadFile(def.Contract)
+		if err != nil {
+			return nil, fmt.Errorf("contract %s: %w", def.Contract, err)
+		}
+		if !utf8.Valid(raw) {
+			return nil, fmt.Errorf("contract %s is not valid UTF-8", def.Contract)
+		}
+		contract := workflow.ParseContract(def.Contract, string(raw))
+		contractText = contract.Text
+		doNotLoad = mergeStrings(def.DoNotLoad, contract.DoNotLoad)
+	}
+	start := r.startPromptWithContract(def, contractText, doNotLoad)
 	// What to send when the step has no conversation to carry on.
 	fresh := start
 	if def.Session != "" {
@@ -959,8 +986,58 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 				return res, fmt.Errorf("%w: the verdict was FAIL", errCheck)
 			}
 		}
+		if def.CheckFile != "" {
+			if err := checkFileVerdict(r.Workspace, def.CheckFile, "The agent"); err != nil {
+				return res, err
+			}
+		}
 		return res, nil
 	}, nil
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[1:])
+		}
+	}
+	return p
+}
+
+func mergeStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, item := range list {
+			if item == "" || seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func checkFileVerdict(ws workspace.Workspace, path, who string) error {
+	raw, err := ws.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%s finished without writing check file %s", who, path)
+	}
+	pass, reason, err := workflow.ParseCheckFile(string(raw))
+	if err != nil {
+		return fmt.Errorf("check file %s: %w", path, err)
+	}
+	if !pass {
+		if reason == "" {
+			return fmt.Errorf("%w: %s reported fail", errCheck, path)
+		}
+		return fmt.Errorf("%w: %s", errCheck, reason)
+	}
+	return nil
 }
 
 // addModel records a model that answered in attempt n, and publishes it.

@@ -71,6 +71,8 @@ Each entry is a full path or starts with `~/`. The files are read when a run sta
 
 Only agent steps get the files. Shell steps, Yolo decisions and child workflows do not: a child uses its own `context`. The files go to whichever model runs the step, so for private ones set `harness` on each step. A `harness` under `defaults` gives way to the choice made when a run starts.
 
+An optional top-level `scaffold` names a template directory (relative to the workflow's source directory, a full path, or starting with `~/`) copied into the workspace before the base snapshot so changes show only later work. `.git/` directories are skipped, symlinks are rejected, and existing files in `repo` workspaces are never overwritten.
+
 Individual agent steps can override this with their own `context` list. Omitting it inherits the top-level `context`; setting `context: []` sends none. A step's list may mix factory paths (full path or `~/`, snapshotted at launch) with workspace-relative paths (read right before the step runs, rejecting empty strings, `..` escaping the workspace and `.git/`). Step-scoped entries are tagged with `kind="reference"` or `kind="working"`, and `review_by` notices apply only to that step's factory files.
 
 ## Workspace
@@ -97,7 +99,9 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 
 | Setting | Meaning |
 |---|---|
-| `prompt` | Required. What to do |
+| `prompt` | Required unless `contract` is set. What to do |
+| `contract` | Workspace-relative markdown contract file read at attempt start in place of `prompt` (mutually exclusive with `prompt`). Its `Do NOT load:` line merges into `do_not_load`; `## Inputs` paths are not auto-inlined |
+| `check_file` | Workspace-relative verdict file (mutually exclusive with `verdict: true`). First non-empty line must be `pass`, `fail`, or `fail: <reason>` |
 | `produces` | Files that must exist afterwards. The next handoff shows them |
 | `session` | Continue a copy of an earlier agent step's conversation when the selected harness owns its latest session; otherwise receive its output as context |
 | `verdict: true` | The agent judges the work and ends with PASS or FAIL |
@@ -126,6 +130,7 @@ When a person continues a failed or cancelled agent (including one stopped by a 
 | Setting | Meaning |
 |---|---|
 | `run` | Required. Runs with `bash -c`. A non-zero exit is a failure |
+| `check_file` | Optional workspace-relative verdict file checked after exit 0. First non-empty line must be `pass`, `fail`, or `fail: <reason>` |
 | `on_fail` | Send the output back to an agent to fix: `{ retry: build, max: 3 }`. That step and everything after it runs again |
 
 `{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. `"$WORKSPACE"` is the folder the run works in. In a separate worktree, `"$WORKSPACE_REPO"` is the original repo; it is not set when working in place, or for `new` and `scratch`. Ids are upper-cased and `-` becomes `_`. A workflow is invalid if distinct declarations produce the same full environment variable name.

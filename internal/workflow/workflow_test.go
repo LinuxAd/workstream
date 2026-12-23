@@ -312,3 +312,46 @@ func TestStepContextAndHandoverValidation(t *testing.T) {
 		t.Errorf("expected issue for do_not_load on shell step")
 	}
 }
+
+func TestScaffoldContractAndCheckFileValidation(t *testing.T) {
+	valid := []string{
+		"name: X\nscaffold: templates/article\nsteps: [{id: a, type: agent, contract: stages/01/CONTEXT.md, check_file: stages/01/output/check.md}]",
+		"name: X\nscaffold: ~/templates/article\nsteps: [{id: a, type: agent, prompt: work}, {id: b, type: agent, contract: stages/02/CONTEXT.md, check_file: stages/02/check.md, on_fail: {retry: a, max: 2}}]",
+		"name: X\nscaffold: /tmp/article\nsteps: [{id: a, type: agent, prompt: work}, {id: s, type: shell, run: true, check_file: out/check.md, on_fail: {retry: a}}]",
+	}
+	for i, src := range valid {
+		if _, issues := Parse([]byte(src)); len(issues) > 0 {
+			t.Errorf("valid case %d unexpected issues: %v", i, issues)
+		}
+	}
+
+	invalid := map[string]struct {
+		src, want string
+	}{
+		"scaffold escape":        {"name: X\nscaffold: ../outside\nsteps: [{id: a, type: agent, prompt: x}]", "scaffold:"},
+		"scaffold git":           {"name: X\nscaffold: .git/hooks\nsteps: [{id: a, type: agent, prompt: x}]", ".git/"},
+		"prompt and contract":    {"name: X\nsteps: [{id: a, type: agent, prompt: x, contract: CONTEXT.md}]", "cannot both be set"},
+		"neither prompt nor con": {"name: X\nsteps: [{id: a, type: agent}]", "prompt or set contract"},
+		"contract escape":        {"name: X\nsteps: [{id: a, type: agent, contract: ../CONTEXT.md}]", "contract:"},
+		"contract abs":           {"name: X\nsteps: [{id: a, type: agent, contract: /tmp/CONTEXT.md}]", "contract:"},
+		"contract git":           {"name: X\nsteps: [{id: a, type: agent, contract: .git/CONTEXT.md}]", ".git/"},
+		"contract on shell":      {"name: X\nsteps: [{id: s, type: shell, run: true, contract: CONTEXT.md}]", "contract does not apply"},
+		"verdict and check_file": {"name: X\nsteps: [{id: a, type: agent, prompt: x, verdict: true, check_file: check.md}]", "verdict and check_file"},
+		"check_file escape":      {"name: X\nsteps: [{id: a, type: agent, prompt: x, check_file: ../check.md}]", "check_file:"},
+		"check_file abs":         {"name: X\nsteps: [{id: s, type: shell, run: true, check_file: /tmp/check.md}]", "check_file:"},
+		"check_file git":         {"name: X\nsteps: [{id: s, type: shell, run: true, check_file: .git/check.md}]", ".git/"},
+		"check_file on handoff":  {"name: X\nsteps: [{id: h, type: handoff, check_file: check.md}]", "check_file does not apply"},
+		"check_file on foreach":  {"name: X\nsteps: [{id: f, type: foreach, items: a, workflow: w, check_file: check.md}]", "check_file does not apply"},
+	}
+	for name, tc := range invalid {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(tc.src))
+			for _, iss := range issues {
+				if strings.Contains(iss.String(), tc.want) {
+					return
+				}
+			}
+			t.Errorf("want issue containing %q, got %v", tc.want, issues)
+		})
+	}
+}
