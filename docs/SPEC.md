@@ -303,7 +303,7 @@ ladder:
   - {harness: claude, model: sonnet}
 ```
 
-Every rung names a known harness and a model other than `ladder`. The model name `ladder` works wherever a model does: a step, workflow `defaults`, the Settings default model or decision model, the choice at the start and Continue. The rung then supplies both the harness and the model. With an empty ladder such a step fails and points to Settings. Drafting a workflow uses the first rung.
+Every rung names a known harness and a model other than `ladder`. The model name `ladder` works wherever a model does: a step, workflow `defaults`, the Settings default model or decision model, the choice at the start and Continue. The rung then supplies both the harness and the model, so wherever `ladder` is entered as a model, the page says that the chosen harness is not used and which agent the ladder starts with. With an empty ladder such a step fails and points to Settings. Drafting a workflow uses the first rung.
 
 - **A failed attempt** on the ladder (model or rate-limit error, output or time limit, missing `produces`, no verdict, harness not installed) is kept in the history and the step runs again one rung up, with no notification.
 - **A failed check or verdict** that sends work back through `on_fail` also moves the retry target up one rung. The judging step does not climb on a FAIL, and `max` counts loops as usual.

@@ -201,6 +201,13 @@ describe("model ladder", () => {
     }
   });
 
+  it("says that the chosen harness is not used, and where the ladder starts", () => {
+    const free = [{ harness: "pi", model: "openrouter/free" }, ...ladder];
+    const note = modelChoices({ ...config, ladder: free }, "claude")[0].note;
+    expect(note).toContain("not the one chosen here");
+    expect(note).toContain("Pi (openrouter/free)");
+  });
+
   it("is kept when continuing a ladder attempt", () => {
     expect(continuationChoice({ harness: "pi", model: "openrouter/free", rungs: 2 }, {}, { workflow: { defaults: {} } }, {}))
       .toEqual({ harness: "pi", model: "ladder" });

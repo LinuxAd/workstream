@@ -110,6 +110,8 @@ export function takeOverCommand(harness: string | undefined, session: string, pl
 export interface ModelChoice {
   value: string;
   label?: string;
+  /** Shown under the field while this model is entered. */
+  note?: string;
 }
 
 /** OpenRouter's routers. splitTier in Go reads the cost tier after the @. */
@@ -144,7 +146,12 @@ export function effortChoices(harness: string, plugins?: HarnessPlugin[]): strin
 export function modelChoices(config: HarnessConfig & Partial<Pick<Config, "pi_models" | "ladder">>, harness: string, plugins?: HarnessPlugin[]): ModelChoice[] {
   const p = findPlugin(plugins, harness);
   const shorthands = p ? (p.shorthands ?? []) : ["haiku", "sonnet", "opus"];
-  const ladder = config.ladder?.length ? [{ value: ladderModel, label: "Cheapest first, moving up when a step fails" }] : [];
+  const first = config.ladder?.[0];
+  const ladder = first ? [{
+    value: ladderModel,
+    label: "Cheapest first, moving up when a step fails. Picks the harness too",
+    note: `The ladder picks the harness too, not the one chosen here. It starts with ${harnessLabel(first.harness, plugins)} (${first.model}). Enter another model to use the chosen harness.`,
+  }] : [];
   if (!builtInPi(config, harness, plugins)) {
     const extra = p?.models ?? [];
     return [...ladder, ...shorthands.map((value) => ({ value })), ...extra];
