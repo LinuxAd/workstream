@@ -212,8 +212,17 @@ func withIndex(dir string, fn func(env []string) error) error {
 	if err != nil {
 		return err
 	}
-	if b, err := os.ReadFile(real); err == nil {
+	if st, err := os.Stat(real); err == nil {
+		b, err := os.ReadFile(real)
+		if err != nil {
+			return err
+		}
 		if err := os.WriteFile(index, b, 0o600); err != nil {
+			return err
+		}
+		// Git rereads files at least as new as the index, as they may have changed
+		// since. A copy that looked newer would hide those edits.
+		if err := os.Chtimes(index, st.ModTime(), st.ModTime()); err != nil {
 			return err
 		}
 	}

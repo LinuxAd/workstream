@@ -1,10 +1,12 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, dir, name, body string) {
@@ -310,5 +312,41 @@ func TestNewThatFailsPartWayLeavesNothing(t *testing.T) {
 		if _, err := New("new", filepath.Join(parent, name)); err != nil {
 			t.Errorf("retry of %s: %v", name, err)
 		}
+	}
+}
+
+// Git finds an edit made in the same second as the index, with the size
+// unchanged, only because the file is no older than the index.
+func TestSnapshotSeesAnEditAsOldAsTheIndex(t *testing.T) {
+	dir := repo(t)
+	path := filepath.Join(dir, "same.txt")
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write := func(text string) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(path, []byte(text), 0o644), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("old")
+	// The change time cannot be set, so it is left out of the comparison.
+	for _, args := range [][]string{{"config", "core.trustctime", "false"}, {"add", "-A"}} {
+		if _, err := Git(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(filepath.Join(dir, ".git", "index"), at, at); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Snapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("new")
+	after, err := Snapshot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Error("the snapshot missed the edit")
 	}
 }
