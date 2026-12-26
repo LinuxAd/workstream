@@ -5,7 +5,7 @@ import { DraftAgentFields } from "../components/DraftAgentFields";
 import { AutoTextarea, Button, CategoryGroups, Dialog, Empty, Failure, Labelled, PageFailure, StatusBadge, stepIcon } from "../components/ui";
 import { type AgentChoice, type Entry, get, post, type Settings, type SourceStatus } from "../lib/api";
 import { plural, tilde } from "../lib/format";
-import { useDraft, useLoad, useStore, useTitle } from "../lib/store";
+import { useAskDraft, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
 export function AddSource({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
   const [where, setWhere] = useState("");
@@ -40,18 +40,14 @@ export function AddSource({ onDone, onClose }: { onDone: () => void; onClose: ()
 function DraftDialog({ onClose }: { onClose: () => void }) {
   const [request, setRequest] = useDraft("draft-workflow");
   const [agent, setAgent] = useState<AgentChoice>({ harness: "" });
-  const [busy, setBusy] = useState(false);
+  const { busy, ask } = useAskDraft();
   const { data: settings, error } = useLoad(() => get<Settings>("/settings"), []);
-  const { attempt } = useStore();
   const navigate = useNavigate();
-  const go = () => {
-    setBusy(true);
-    return attempt(async () => {
-      const { yaml } = await post<{ yaml: string }>("/draft", { request, ...agent });
+  const go = () =>
+    ask({ request, ...agent }, (yaml) => {
       setRequest("");
       navigate("/workflows/new", { state: { yaml } });
-    }).finally(() => setBusy(false));
-  };
+    });
   return (
     <Dialog title="Draft a workflow with AI" onClose={onClose} wide>
       <Labelled label="What do you want to be able to repeat?" help="Describe it as you would to a colleague: what goes in, what comes out, and where you want a say.">

@@ -1,32 +1,110 @@
 // Edits a workflow's YAML through its syntax tree, so comments, ordering and
 // formatting survive changes made in the visual builder.
-import { type Document, isMap, isScalar, isSeq, parseDocument, type YAMLMap, type YAMLSeq } from "yaml";
-import type { Category, StepDef, StepType, Workflow } from "./api";
+import { type Document, isAlias, isCollection, isMap, isScalar, isSeq, parseDocument, type Scalar, visit, type YAMLMap, type YAMLSeq } from "yaml";
+import type { StepDef, StepType, Workflow } from "./api";
 
 export type Path = (string | number)[];
 
 const print = (doc: Document) => doc.toString({ lineWidth: 0 });
 
+type Shape = "text" | "number" | "flag" | "texts" | [Shape] | { [key: string]: Shape };
+
+// What the parser in internal/workflow/workflow.go accepts for each setting.
+const settings: Shape = { harness: "text", model: "text", effort: "text", permissions: "text", timeout_minutes: "number", budget_usd: "number", integrations: "flag", handover: "text" };
+const field: Shape = { id: "text", label: "text", help: "text", type: "text", options: ["text"], default: "text", placeholder: "text", required: "flag" };
+const step: Shape = {
+  ...settings,
+  id: "text",
+  name: "text",
+  type: "text",
+  needs: ["text"],
+  when: "text",
+  prompt: "text",
+  contract: "text",
+  session: "text",
+  produces: ["text"],
+  verdict: "flag",
+  check_file: "text",
+  context: ["text"],
+  do_not_load: ["text"],
+  run: "text",
+  on_fail: { retry: "text", max: "number" },
+  message: "text",
+  show: ["text"],
+  fields: [field],
+  revise: "text",
+  items: "text",
+  workflow: "text",
+  with: "texts",
+  title: "text",
+  parallel: "flag",
+};
+const workflow: Shape = { name: "text", description: "text", category: "text", tags: ["text"], inputs: [field], workspace: "text", defaults: settings, context: ["text"], scaffold: "text", steps: [step] };
+
+const isNull = (node: unknown) => node == null || (isScalar(node) && node.value === null);
+/** A value as written, so that 1.0 stays 1.0. */
+const text = (node: Scalar) => (typeof node.value === "string" ? node.value : (node.source ?? String(node.value)));
+
+/** Converts a document the way the parser does. Blank values are left out. Returns null if any value is the wrong kind. */
+function decode(doc: Document): unknown {
+  let ok = true;
+  const wrong = () => void (ok = false);
+  visit(doc, { Alias: (_, node) => (node.resolve(doc) ? undefined : wrong()) });
+
+  const at = (raw: unknown, shape: Shape): unknown => {
+    const node = isAlias(raw) ? raw.resolve(doc) : raw;
+    if (isNull(node)) return undefined;
+    if (Array.isArray(shape)) return isSeq(node) ? node.items.map((n) => at(n, shape[0])).filter((v) => v !== undefined) : wrong();
+    if (typeof shape === "object" || shape === "texts") {
+      if (!isMap(node)) return wrong();
+      const entries = node.items.flatMap(({ key, value }): [string, unknown][] => {
+        const k = isScalar(key) ? text(key) : "";
+        if (shape === "texts") return [[k, at(value, "text") ?? ""]];
+        const v = Object.hasOwn(shape, k) ? at(value, shape[k]) : undefined;
+        return v === undefined ? [] : [[k, v]];
+      });
+      return Object.fromEntries(entries);
+    }
+    if (!isScalar(node)) return wrong();
+    if (shape === "text") return text(node);
+    const v = node.value;
+    if (shape === "flag") {
+      if (typeof v === "boolean") return v;
+      if (/^(y|Y|yes|Yes|YES|on|On|ON)$/.test(String(v))) return true;
+      return /^(n|N|no|No|NO|off|Off|OFF)$/.test(String(v)) ? false : wrong();
+    }
+    if (typeof v === "number") return v;
+    // The parser also takes 1_000 and 0b11.
+    const n = node.type === "PLAIN" && /^[-+]?\.?\d/.test(String(v)) ? Number(String(v).replaceAll("_", "")) : NaN;
+    return Number.isNaN(n) ? wrong() : n;
+  };
+  const value = at(doc.contents, workflow);
+  return ok ? value : null;
+}
+
+function open(yaml: string) {
+  const doc = parseDocument(yaml);
+  const value = doc.errors.length ? null : (decode(doc) as Partial<Workflow> | null | undefined);
+  return value ? { doc, value } : null;
+}
+
 /** Reads YAML leniently for display. Returns null if it cannot be drawn. */
 export function read(yaml: string): Workflow | null {
-  const doc = parseDocument(yaml);
-  if (doc.errors.length) return null;
-  const w = doc.toJS();
-  if (!w || typeof w !== "object" || Array.isArray(w)) return null;
-  const list = (v: unknown) => (Array.isArray(v) ? v : []);
-  const steps = list(w.steps).filter((s) => s && typeof s === "object") as StepDef[];
+  const w = open(yaml)?.value;
+  if (!w) return null;
+  const steps = w.steps ?? [];
   steps.forEach((s, i) => {
-    s.id = String(s.id ?? "");
-    s.name = s.name ? String(s.name) : humanise(s.id) || `Step ${i + 1}`;
-    s.needs = Array.isArray(s.needs) ? s.needs.map(String) : i > 0 ? [steps[i - 1].id] : [];
+    s.id ??= "";
+    s.name = s.name || humanise(s.id) || `Step ${i + 1}`;
+    s.needs ??= i > 0 ? [steps[i - 1].id] : [];
   });
   return {
-    name: String(w.name ?? ""),
-    description: String(w.description ?? ""),
-    category: w.category ? (String(w.category) as Category) : undefined,
-    tags: list(w.tags),
-    inputs: list(w.inputs),
-    workspace: w.workspace ?? "scratch",
+    name: w.name ?? "",
+    description: w.description ?? "",
+    category: w.category || undefined,
+    tags: w.tags ?? [],
+    inputs: w.inputs ?? [],
+    workspace: w.workspace || "scratch",
     defaults: w.defaults ?? {},
     steps,
   };
@@ -38,26 +116,33 @@ export const humanise = (id: string) => {
 };
 
 function edit(yaml: string, fn: (doc: Document) => void): string {
-  const doc = parseDocument(yaml);
-  if (doc.errors.length) return yaml;
+  const doc = open(yaml)?.doc;
+  if (!doc) return yaml;
+  // The parser skips blank entries, so without them a position here is the same as in what was read.
+  const compact = (seq: unknown) => isSeq(seq) && (seq.items = seq.items.filter((n) => !isNull(n)));
+  compact(doc.get("inputs"));
+  const steps = doc.get("steps");
+  compact(steps);
+  if (isSeq(steps)) steps.items.forEach((s) => isMap(s) && compact(s.get("fields")));
   fn(doc);
   return print(doc);
 }
 
 const empty = (v: unknown) => v === undefined || v === "" || v === false || (Array.isArray(v) && v.length === 0);
 
-/** Sets a value. Empty values remove the key, and any parent map left empty by that. */
+/** Sets a value. Empty values remove the key, and any parent left empty by that. */
 export function set(yaml: string, path: Path, value: unknown): string {
   return edit(yaml, (doc) => {
     if (!empty(value)) {
       put(doc, path, value);
       return;
     }
+    if (!doc.hasIn(path)) return;
     doc.deleteIn(path);
     const parent = path.slice(0, -1);
     if (parent.length && typeof parent.at(-1) === "string") {
       const node = doc.getIn(parent);
-      if (isMap(node) && node.items.length === 0) doc.deleteIn(parent);
+      if (isCollection(node) && node.items.length === 0) doc.deleteIn(parent);
     }
   });
 }
@@ -73,6 +158,10 @@ function put(doc: Document, path: Path, value: unknown) {
     old.value = value;
     return;
   }
+  path.slice(1).forEach((key, i) => {
+    const parent = path.slice(0, i + 1);
+    if (doc.hasIn(parent) && isNull(doc.getIn(parent, true))) doc.setIn(parent, doc.createNode(typeof key === "number" ? [] : {}));
+  });
   const node = doc.createNode(value);
   if (isSeq(node) && node.items.every(isScalar)) node.flow = true;
   doc.setIn(path, node);
@@ -87,14 +176,17 @@ const stepsOf = (doc: Document) => {
   return seq as YAMLSeq<YAMLMap>;
 };
 
-const idOf = (m: YAMLMap) => String(m.get("id") ?? "");
+const idOf = (m: YAMLMap) => {
+  const id = m.get("id", true);
+  return isScalar(id) && !isNull(id) ? text(id) : "";
+};
 
 /** The steps each step follows, with the "step above" default made explicit. */
 function needsOf(seq: YAMLSeq<YAMLMap>): Map<string, string[]> {
   const out = new Map<string, string[]>();
   seq.items.forEach((m, i) => {
     const n = m.get("needs");
-    out.set(idOf(m), isSeq(n) ? (n.toJSON() as string[]).map(String) : i > 0 ? [idOf(seq.items[i - 1])] : []);
+    out.set(idOf(m), isSeq(n) ? n.items.filter((v) => isScalar(v) && !isNull(v)).map((v) => text(v as Scalar)) : i > 0 ? [idOf(seq.items[i - 1])] : []);
   });
   return out;
 }

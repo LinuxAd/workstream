@@ -354,13 +354,14 @@ export interface ComparisonSummary {
   winner?: string;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch("/api" + path, {
       method,
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
   } catch {
     throw new Error("Workstream is not responding. Check that it is still running in your terminal.");
@@ -371,8 +372,19 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const get = <T>(path: string) => call<T>("GET", path);
-export const post = <T = unknown>(path: string, body: unknown = {}) => call<T>("POST", path, body);
+export const post = <T = unknown>(path: string, body: unknown = {}, signal?: AbortSignal) => call<T>("POST", path, body, signal);
 export const put = <T = unknown>(path: string, body: unknown) => call<T>("PUT", path, body);
 export const del = (path: string) => call("DELETE", path);
+
+/** Has a workflow written or changed by an agent. Resolves to null if aborted, even if a reply or failure still arrives. */
+export async function draft(body: { request: string; current?: string } & Partial<AgentChoice>, signal: AbortSignal): Promise<string | null> {
+  try {
+    const { yaml } = await post<{ yaml: string }>("/draft", body, signal);
+    return signal.aborted ? null : yaml;
+  } catch (e) {
+    if (signal.aborted) return null;
+    throw e;
+  }
+}
 
 export const filePath = (run: string, path: string) => `/runs/${run}/file?path=${encodeURIComponent(path)}`;

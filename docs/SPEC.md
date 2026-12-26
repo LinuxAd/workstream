@@ -391,8 +391,8 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output and prompt; run-wide changes and files |
 | **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
-| **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
-| **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. |
+| **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned. While the YAML cannot be read, or a setting holds the wrong kind of value, the last readable picture stays and the YAML can still be edited. **Undo** takes back the last 30 changes in order, with a burst of typing counted as one |
+| **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. Closing the dialog stops the request, and any late reply is ignored |
 | **Improve** | Ask for a small change to Workstream itself, choosing the agent, and see recent ones |
 | **Compare** | Give one task to several models, and see which did it, at what cost |
 | **Scoreboard** | How each model has done: held, unchecked, failed, cost per held result and time |

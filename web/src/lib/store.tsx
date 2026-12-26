@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { get, type RunSummary, type Update } from "./api";
+import { draft, get, type RunSummary, type Update } from "./api";
 
 interface Toast {
   id: number;
@@ -110,6 +110,23 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     reload();
   }, [reload]);
   return { data, error, reload, setData };
+}
+
+/** Asks for a draft, reporting any failure. Unmounting stops the request, and nothing more comes of it. */
+export function useAskDraft() {
+  const { attempt } = useStore();
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  const ask = (body: Parameters<typeof draft>[0], onDone: (yaml: string) => void) => {
+    const { signal } = (request.current = new AbortController());
+    setBusy(true);
+    return attempt(async () => {
+      const yaml = await draft(body, signal);
+      if (yaml !== null) onDone(yaml);
+    }).finally(() => setBusy(false));
+  };
+  return { busy, ask };
 }
 
 /** State kept in the browser, so half-written feedback survives a reload. */
