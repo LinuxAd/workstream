@@ -40,8 +40,8 @@ func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 		cost[l] += sc.CostUSD
 		tokens[l] += float64(sc.Tokens)
 		seconds[l] += sc.Seconds
-		// All three, so that none disappears when a check changes an outcome.
-		for _, outcome := range []string{"held", "reworked", "failed"} {
+		// All of them, so that none disappears when a check changes an outcome.
+		for _, outcome := range []string{"held", "unchecked", "reworked", "failed"} {
 			attempts[labels(append(agent, "outcome", outcome)...)] += 0
 		}
 		attempts[labels(append(agent, "outcome", sc.Outcome)...)]++

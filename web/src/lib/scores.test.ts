@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterScores, scoreRows, type Score } from "./scores";
+import { filterScores, heldShare, scoreRows, type Score } from "./scores";
 
 const score = (s: Partial<Score>): Score => ({ at: "2026-01-10T00:00:00Z", harness: "pi", job: "work", workflow: "W", outcome: "held", seconds: 10, ...s });
 
@@ -11,6 +11,18 @@ describe("scoreRows", () => {
       score({ model: "a", cost_usd: 6, seconds: 20, outcome: "failed", class: "limit" }),
     ]);
     expect(row).toMatchObject({ attempts: 3, held: 1, models: ["x", "y"], failed: [["limit", 1]], medianCost: 2, costPerHeld: 9, medianSeconds: 20, wins: 1 });
+  });
+
+  it("leaves unchecked work out of the share held and its cost", () => {
+    const [row, none] = scoreRows([
+      score({ model: "a", cost_usd: 1 }),
+      score({ model: "a", cost_usd: 1, outcome: "reworked" }),
+      score({ model: "a", cost_usd: 8, outcome: "unchecked" }),
+      score({ model: "b", cost_usd: 8, outcome: "unchecked" }),
+    ]);
+    expect(row).toMatchObject({ attempts: 3, held: 1, unchecked: 1, costPerHeld: 2 });
+    expect(heldShare(row)).toBe(0.5);
+    expect(heldShare(none)).toBeUndefined();
   });
 
   it("puts the cheapest held result first and rows with none held last", () => {

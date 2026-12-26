@@ -54,7 +54,7 @@ func TestCapStopsTheNextStepAndCanBeRaised(t *testing.T) {
 	}
 	scores, err := f.e.Scores(time.Time{})
 	f.must(err)
-	if len(scores) != 1 || scores[0].Job != "a" || scores[0].Outcome != outcomeHeld {
+	if len(scores) != 1 || scores[0].Job != "a" || scores[0].Outcome != outcomeUnchecked {
 		t.Errorf("scores = %+v", scores)
 	}
 	f.must(f.e.SetBudget("r", 3))

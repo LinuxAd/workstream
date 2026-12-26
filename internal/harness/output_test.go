@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestBoundLineWithoutNewline(t *testing.T) {
 		if structured {
 			skipped = func(head string) { heads = append(heads, head) }
 		}
-		err := execOutput(context.Background(), t.TempDir(), nil, argv, "", func(line string) { lines = append(lines, line) }, func(string) {}, skipped)
+		err := execOutput(context.Background(), t.TempDir(), nil, argv, "", syscall.SIGTERM, func(line string) { lines = append(lines, line) }, func(string) {}, skipped)
 		if structured {
 			if err != nil || len(lines) != 0 || len(heads) != 1 || heads[0] != strings.Repeat("x", maxHead) {
 				t.Fatalf("oversized record: %v, %d lines, %d skipped", err, len(lines), len(heads))

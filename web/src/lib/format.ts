@@ -28,9 +28,7 @@ export function tokens(a: Attempt): { total: string; help: string } | undefined 
   if (!total) return undefined;
   const n = (v: number) => v.toLocaleString("en");
   const help = `Input ${n(input)} · output ${n(output)} · cache read ${n(read)} · cache creation ${n(written)}. Cache reads cost much less than other tokens.`;
-  // Its cost has the same scope: see "Tokens and cost" in docs/SPEC.md.
-  const resumed = a.harness === "claude" ? " If this attempt continued a session, its tokens and cost can include earlier attempts." : "";
-  return { total: `${compact.format(total)} tokens`, help: help + resumed };
+  return { total: `${compact.format(total)} tokens`, help };
 }
 
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;

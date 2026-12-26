@@ -59,6 +59,8 @@ type Request struct {
 	Fork         bool   // continue a copy, leaving the original untouched
 	// FailFast gives up on a rate limit sooner, as another model can take over.
 	FailFast bool
+	// Earlier is the last total reported for SessionID, already recorded.
+	Earlier Spend
 }
 
 type Result struct {
@@ -68,6 +70,28 @@ type Result struct {
 	Turns     int
 	Denials   []string
 	Usage
+	// Session is the session's running total, from a harness that reports one.
+	Session *Spend
+}
+
+// Spend is a cost and the tokens behind it.
+type Spend struct {
+	CostUSD float64 `json:"cost_usd,omitempty"`
+	Usage
+}
+
+// since is what was spent after earlier. A total below the earlier one started
+// again from zero.
+func (s Spend) since(earlier Spend) Spend {
+	if s.CostUSD < earlier.CostUSD {
+		return s
+	}
+	return Spend{s.CostUSD - earlier.CostUSD, Usage{
+		InputTokens:         max(0, s.InputTokens-earlier.InputTokens),
+		OutputTokens:        max(0, s.OutputTokens-earlier.OutputTokens),
+		CacheReadTokens:     max(0, s.CacheReadTokens-earlier.CacheReadTokens),
+		CacheCreationTokens: max(0, s.CacheCreationTokens-earlier.CacheCreationTokens),
+	}}
 }
 
 // Usage counts the tokens behind a cost. Input excludes the cached tokens,
@@ -200,12 +224,13 @@ func WithProcess(ctx context.Context, report func(int)) context.Context {
 // Exec runs a command in its own process group, passing on output by line.
 // When ctx ends, or the command exits, the whole group is stopped.
 func Exec(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string)) error {
-	return execOutput(ctx, dir, env, argv, stdin, stdout, stderr, nil)
+	return execOutput(ctx, dir, env, argv, stdin, syscall.SIGTERM, stdout, stderr, nil)
 }
 
 // execOutput is Exec, but with skipped set stdout holds structured records:
 // they may be up to maxRecord long, and skipped gets the start of any longer one.
-func execOutput(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr, skipped func(string)) error {
+// The group is sent stop first, then SIGTERM if it is still running.
+func execOutput(ctx context.Context, dir string, env, argv []string, stdin string, stop syscall.Signal, stdout, stderr, skipped func(string)) error {
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return err
 	}
@@ -224,7 +249,19 @@ func execOutput(ctx context.Context, dir string, env, argv []string, stdin strin
 	}
 	cmd.Stdout, cmd.Stderr = out, errw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	exited := make(chan struct{})
+	cmd.Cancel = func() error {
+		if stop != syscall.SIGTERM {
+			go func() {
+				select {
+				case <-exited:
+				case <-time.After(3 * time.Second):
+					syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+				}
+			}()
+		}
+		return syscall.Kill(-cmd.Process.Pid, stop)
+	}
 	cmd.WaitDelay = 5 * time.Second
 
 	if err := cmd.Start(); err != nil {
@@ -235,6 +272,7 @@ func execOutput(ctx context.Context, dir string, env, argv []string, stdin strin
 		defer report(0)
 	}
 	err := cmd.Wait()
+	close(exited)
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // stragglers; an error means there were none
 	out.flush()
 	errw.flush()

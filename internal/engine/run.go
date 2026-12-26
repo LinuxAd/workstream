@@ -133,6 +133,7 @@ type Attempt struct {
 	Status     Status     `json:"status"`
 	Output     string     `json:"output,omitempty"`
 	Error      string     `json:"error,omitempty"`
+	Judged     bool       `json:"judged,omitempty"` // failed only because its verdict was fail
 	SessionID  string     `json:"session_id,omitempty"`
 	CostUSD    float64    `json:"cost_usd,omitempty"`
 	Turns      int        `json:"turns,omitempty"`
@@ -140,6 +141,8 @@ type Attempt struct {
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	harness.Usage
+	// Session is the session's running total when the attempt ended.
+	Session *harness.Spend `json:"session_spend,omitempty"`
 }
 
 func (s *Step) current() *Attempt {
@@ -157,6 +160,27 @@ func (s *Step) session() string {
 		}
 	}
 	return ""
+}
+
+// sessionSpend is the last total recorded for a session, which later attempts at
+// any step that resume or fork it will report again.
+func (r *Run) sessionSpend(id string) harness.Spend {
+	var last harness.Spend
+	for _, s := range r.Steps {
+		for _, a := range s.Attempts {
+			if a.SessionID != id {
+				continue
+			}
+			total := harness.Spend{CostUSD: a.CostUSD, Usage: a.Usage} // recorded before totals were
+			if a.Session != nil {
+				total = *a.Session
+			}
+			if total.CostUSD > last.CostUSD {
+				last = total
+			}
+		}
+	}
+	return last
 }
 
 // sessionFor returns a session only if it belongs to the selected harness and

@@ -9,11 +9,6 @@ describe("tokens", () => {
     const t = tokens(attempt({ harness: "pi", input_tokens: 6, output_tokens: 201, cache_read_tokens: 42694, cache_creation_tokens: 50820 }))!;
     expect(t.total).toBe("93.7K tokens");
     expect(t.help).toContain("Input 6 · output 201 · cache read 42,694 · cache creation 50,820.");
-    expect(t.help).not.toContain("earlier attempts");
-  });
-
-  it("warns that Claude Code can count earlier attempts", () => {
-    expect(tokens(attempt({ harness: "claude", output_tokens: 5 }))!.help).toContain("can include earlier attempts");
   });
 
   it("is undefined when none were recorded, as in old runs", () => {

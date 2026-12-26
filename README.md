@@ -116,7 +116,7 @@ Commands expand `{{model}}`, `{{effort}}`, and `{{prompt}}` when present. To als
 
 Use it with `harness: codex` on a step, make it the default, or choose it when you start a run. The harness and model choices at the start apply to agent steps that do not name their own; blank fields keep the workflow and Settings defaults, except that switching harness with a blank model clears the workflow model. Claude Code and [Pi](#pi) steps also show tool calls, tokens, costs and the models that answered (even after the step or run finishes), and can resume a session. Other harnesses show plain output, and are sent the earlier work again when they need to continue. A command receives the selected model only if its arguments contain `{{model}}`.
 
-To see why a step was expensive or cheap, point at the token count in its header: it splits into input, output, cache read and cache creation tokens. `workstream show <run> --json` has the same numbers. When a Claude Code step continues a session, its tokens and cost can include earlier attempts.
+To see why a step was expensive or cheap, point at the token count in its header: it splits into input, output, cache read and cache creation tokens. `workstream show <run> --json` has the same numbers.
 
 For workflows with a **for-each** step, Start also offers an optional harness and model override for the run and all its descendants, including steps that pin their own settings. Leave both blank to keep workflow choices. Entering a model alone selects the displayed default harness. An empty model uses the chosen harness's default; command harnesses only receive models through `{{model}}` and may not enforce child permission settings. Starting again from a run restores its launch selection.
 
@@ -226,7 +226,7 @@ Give a run a **Spending cap** on the Start page, or set a default in Settings. I
 
 ## Scoreboard
 
-The **Scoreboard** page shows how each model has done across your runs: how often its work held, why it failed, and what each held result cost. Deleting a run keeps its scores in `~/.workstream/scores.jsonl`.
+The **Scoreboard** page shows how each model has done across your runs: how often its work held up when something checked it, why it failed, and what each held result cost. Work that nothing checked is counted separately. Deleting a run keeps its scores in `~/.workstream/scores.jsonl`.
 
 ### Prometheus and Grafana
 

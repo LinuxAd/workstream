@@ -4,11 +4,15 @@ import { Empty, Labelled, PageFailure } from "../components/ui";
 import { get } from "../lib/api";
 import { duration, money } from "../lib/format";
 import { harnessLabel } from "../lib/harness";
-import { fewRuns, filterScores, heldShare, scoreRows, type Score, type ScoreFilter } from "../lib/scores";
+import { fewRuns, filterScores, heldShare, scoreRows, type Score, type ScoreFilter, type ScoreRow } from "../lib/scores";
 import { useLoad, useTitle } from "../lib/store";
 
 const cost = (usd: number) => (usd === 0 ? "$0.00" : money(usd));
 const seconds = (s: number) => duration(new Date(0).toISOString(), new Date(s * 1000).toISOString());
+const share = (r: ScoreRow) => {
+  const held = heldShare(r);
+  return held === undefined ? "" : `${Math.round(held * 100)}%`;
+};
 const distinct = (values: (string | undefined)[]) => [...new Set(values.filter((v): v is string => !!v))].sort();
 
 export function ScoreboardPage() {
@@ -35,10 +39,10 @@ export function ScoreboardPage() {
         <Link to="/compare">Compare models</Link>
       </header>
       <p className="muted">
-        How each model has done across all runs. <strong>Held</strong> means the attempt finished and nothing sent it back.{" "}
+        How each model has done across all runs. <strong>Held</strong> means the work passed a later check or handoff, or the attempt was itself a
+        judgement. <strong>Unchecked</strong> means nothing went on to check it, so it counts neither for nor against the model.{" "}
         <strong>Reworked</strong> means a later check or reviewer rejected it. <strong>Failed</strong> means the attempt itself
-        stopped with an error. Claude Code costs are nominal on a subscription, and a resumed session can include the cost of
-        earlier attempts.
+        stopped with an error. Claude Code costs are nominal on a subscription.
       </p>
       <div className="grid">
         <Labelled label="Period">
@@ -64,8 +68,9 @@ export function ScoreboardPage() {
                 <th>Model</th>
                 <th>Attempts</th>
                 <th>Held</th>
+                <th>Unchecked</th>
                 <th>Failed</th>
-                <th title="Total cost divided by held results">Cost per held</th>
+                <th title="Cost of all but unchecked attempts, divided by held results">Cost per held</th>
                 <th>Median cost</th>
                 <th>Median time</th>
                 <th>Comparison wins</th>
@@ -88,8 +93,9 @@ export function ScoreboardPage() {
                     {r.attempts < fewRuns && <div className="muted">few runs</div>}
                   </td>
                   <td>
-                    {Math.round(heldShare(r) * 100)}% <span className="muted">{r.held}/{r.attempts}</span>
+                    {share(r)} <span className="muted">{r.held}/{r.attempts - r.unchecked}</span>
                   </td>
+                  <td>{r.unchecked || ""}</td>
                   <td>{r.failed.map(([c, n]) => `${c.replace("_", " ")} ${n}`).join(", ")}</td>
                   <td>
                     <strong>{r.costPerHeld === undefined ? "none held" : cost(r.costPerHeld)}</strong>

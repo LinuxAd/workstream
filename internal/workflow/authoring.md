@@ -101,7 +101,7 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 |---|---|
 | `prompt` | Required unless `contract` is set. What to do |
 | `contract` | Workspace-relative markdown contract file read at attempt start in place of `prompt` (mutually exclusive with `prompt`). Its `Do NOT load:` line merges into `do_not_load`; backticked `## Inputs` paths are checked at pre-flight but not auto-inlined |
-| `check_file` | Workspace-relative verdict file (mutually exclusive with `verdict: true`). First non-empty line must be `pass`, `fail`, or `fail: <reason>` |
+| `check_file` | Workspace-relative verdict file (mutually exclusive with `verdict: true`). First non-empty line must be `pass`, `fail`, or `fail: <reason>`. Each attempt must write it: one left from before does not count |
 | `produces` | Files that must exist afterwards. The next handoff shows them |
 | `session` | Continue a copy of an earlier agent step's conversation when the selected harness owns its latest session; otherwise receive its output as context |
 | `verdict: true` | The agent judges the work and ends with PASS or FAIL |
@@ -130,7 +130,7 @@ When a person continues a failed or cancelled agent (including one stopped by a 
 | Setting | Meaning |
 |---|---|
 | `run` | Required. Runs with `bash -c`. A non-zero exit is a failure |
-| `check_file` | Optional workspace-relative verdict file checked after exit 0. First non-empty line must be `pass`, `fail`, or `fail: <reason>` |
+| `check_file` | Optional workspace-relative verdict file checked after exit 0. First non-empty line must be `pass`, `fail`, or `fail: <reason>`. Each attempt must write it: one left from before does not count |
 | `on_fail` | Send the output back to an agent to fix: `{ retry: build, max: 3 }`. That step and everything after it runs again |
 
 `{{...}}` is not allowed in `run`. Use quoted environment variables: `"$INPUT_SINCE"`, `"$STEP_DRAFT_OUTPUT"`, `"$STEP_APPROVE_FIELD_NAME"`. `"$WORKSPACE"` is the folder the run works in. In a separate worktree, `"$WORKSPACE_REPO"` is the original repo; it is not set when working in place, or for `new` and `scratch`. Ids are upper-cased and `-` becomes `_`. A workflow is invalid if distinct declarations produce the same full environment variable name.

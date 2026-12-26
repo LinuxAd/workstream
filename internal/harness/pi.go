@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -162,7 +163,7 @@ func (p Pi) runOnce(ctx context.Context, req Request, spent float64, models *[]s
 	defer cancel()
 	s := &piStream{dir: req.Dir, emit: emit, models: *models, budget: req.BudgetUSD, spent: spent, cancel: cancel}
 	defer func() { *models = s.models }()
-	err := execOutput(runCtx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, s.skippedLine)
+	err := execOutput(runCtx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, syscall.SIGTERM, s.line, s.stderrLine, s.skippedLine)
 	res, serr := s.result()
 	switch {
 	case ctx.Err() != nil:

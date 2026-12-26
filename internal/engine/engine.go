@@ -445,8 +445,10 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	s.Status, s.Error, s.Question, s.Output, s.Fields, s.Children = Running, "", "", "", nil, children
 	s.Attempts = append(s.Attempts, a)
 	if err != nil {
-		finish(s, Failed, err.Error())
-		e.escalate(s)
+		finish(s, Failed, upperFirst(err.Error()))
+		if !errors.Is(err, errPreflight) {
+			e.escalate(s)
+		}
 		return
 	}
 
@@ -557,6 +559,7 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 			out.Add("\n")
 			emit(harness.Event{Kind: harness.KindText, Text: l})
 		}
+		before := stamps(r.Workspace, []string{def.CheckFile})
 		err := harness.Exec(ctx, dir, env, []string{"bash", "-c", def.Run}, "", line, line)
 		res := harness.Result{Output: strings.TrimSpace(out.String())}
 		var exit *exec.ExitError
@@ -564,7 +567,7 @@ func (e *Engine) shellJob(r *Run, def *workflow.Step) func(context.Context, func
 			err = fmt.Errorf("%w: the command exited with code %d", errCheck, exit.ExitCode())
 		}
 		if err == nil && def.CheckFile != "" {
-			err = checkFileVerdict(r.Workspace, def.CheckFile, "The step")
+			err = checkFileVerdict(r.Workspace, def.CheckFile, "The step", before)
 		}
 		return res, err
 	}
@@ -919,10 +922,10 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	if def.Contract != "" {
 		raw, err := r.Workspace.ReadFile(def.Contract)
 		if err != nil {
-			return nil, fmt.Errorf("contract %s: %w", def.Contract, err)
+			return nil, fmt.Errorf("%w: contract %s: %w", errPreflight, def.Contract, err)
 		}
 		if !utf8.Valid(raw) {
-			return nil, fmt.Errorf("contract %s is not valid UTF-8", def.Contract)
+			return nil, fmt.Errorf("%w: contract %s is not valid UTF-8", errPreflight, def.Contract)
 		}
 		contract := workflow.ParseContract(def.Contract, string(raw))
 		parsedContract = &contract
@@ -937,7 +940,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	}
 	ctxEntries, err := r.stepContextEntries(def, time.Now())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errPreflight, err)
 	}
 	ctxPrompt := formatContextPrompt(def, ctxEntries)
 	start := r.startPromptWithContract(def, contractText, doNotLoad)
@@ -967,6 +970,9 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 				// The session may have ended before its first prompt was saved.
 				req.Prompt += "\n\nFor reference, this was your task:\n\n" + ctxPrompt + start
 			}
+			if def.CheckFile != "" {
+				req.Prompt += fmt.Sprintf("\n\nWrite your check verdict to %s again when you finish, even if it has not changed.", def.CheckFile)
+			}
 		} else {
 			activity := ""
 			if lastOutput(s) == "" {
@@ -993,6 +999,12 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 		if req.BudgetUSD, err = e.budgetFor(r, settings.BudgetUSD); err != nil {
 			return harness.Result{}, err
 		}
+		if req.SessionID != "" {
+			e.mu.Lock()
+			req.Earlier = r.sessionSpend(req.SessionID)
+			e.mu.Unlock()
+		}
+		before := stamps(r.Workspace, append([]string{def.CheckFile}, def.Produces...))
 		res, err := h.Run(ctx, req, func(ev harness.Event) {
 			if ev.Kind == harness.KindSession {
 				e.mu.Lock()
@@ -1016,6 +1028,9 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			if !r.Workspace.Exists(p) {
 				return res, fmt.Errorf("The agent finished without creating %s", p)
 			}
+			if before.untouched(r.Workspace, p) {
+				emit(harness.Event{Kind: harness.KindNotice, Text: p + " was already there, and this attempt did not change it"})
+			}
 		}
 		if def.Verdict {
 			pass, ok := verdict(res.Output)
@@ -1027,7 +1042,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			}
 		}
 		if def.CheckFile != "" {
-			if err := checkFileVerdict(r.Workspace, def.CheckFile, "The agent"); err != nil {
+			if err := checkFileVerdict(r.Workspace, def.CheckFile, "The agent", before); err != nil {
 				return res, err
 			}
 		}
@@ -1062,10 +1077,41 @@ func mergeStrings(a, b []string) []string {
 	return out
 }
 
-func checkFileVerdict(ws workspace.Workspace, path, who string) error {
+// fileStamps holds what files looked like before an attempt, to tell its own
+// work from what was already there.
+type fileStamps map[string]os.FileInfo
+
+func stamps(ws workspace.Workspace, paths []string) fileStamps {
+	out := fileStamps{}
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if info, err := ws.Stat(p); err == nil {
+			out[p] = info
+		}
+	}
+	return out
+}
+
+// untouched reports whether a file is as it was before the attempt. A folder
+// never counts, as its own times say little about its contents.
+func (f fileStamps) untouched(ws workspace.Workspace, path string) bool {
+	was, ok := f[path]
+	if !ok || was.IsDir() {
+		return false
+	}
+	now, err := ws.Stat(path)
+	return err == nil && os.SameFile(was, now) && was.ModTime().Equal(now.ModTime()) && was.Size() == now.Size()
+}
+
+func checkFileVerdict(ws workspace.Workspace, path, who string, before fileStamps) error {
 	raw, err := ws.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("%s finished without writing check file %s", who, path)
+	}
+	if before.untouched(ws, path) {
+		return fmt.Errorf("%s finished without writing check file %s. What it holds is from before this attempt", who, path)
 	}
 	pass, reason, err := workflow.ParseCheckFile(string(raw))
 	if err != nil {
@@ -1136,7 +1182,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 	s := r.Steps[def.ID]
 	a := &s.Attempts[n]
 	a.Output, a.CostUSD, a.Turns, a.Denials = res.Output, res.CostUSD, res.Turns, res.Denials
-	a.Usage = res.Usage
+	a.Usage, a.Session = res.Usage, res.Session
 	if res.CostUSD != 0 {
 		e.publishAncestors(r)
 	}
@@ -1173,6 +1219,7 @@ func (e *Engine) complete(r *Run, def *workflow.Step, n int, key string, res har
 
 	msg := strings.TrimPrefix(err.Error(), errCheck.Error()+": ")
 	finish(s, Failed, upperFirst(msg))
+	a.Judged = def.Type == workflow.TypeAgent && errors.Is(err, errCheck)
 	if errors.Is(err, errCheck) && def.OnFail != nil {
 		if s.Loops < def.OnFail.Max {
 			e.opt.Telemetry.Count("check/retry")

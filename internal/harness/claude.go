@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -115,7 +116,8 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 	var skipped bool
 	stderr := OutputTail{Limit: maxTextLine}
 
-	err := execOutput(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt,
+	// Interrupted, Claude Code still reports its cost. SIGTERM would lose it.
+	err := execOutput(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt, syscall.SIGINT,
 		func(line string) {
 			var l claudeLine
 			if json.Unmarshal([]byte(line), &l) != nil {
@@ -177,14 +179,14 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 
 	if final != nil {
 		res.Output = strings.TrimSpace(final.Result)
-		res.CostUSD = final.Cost
+		total := Spend{CostUSD: final.Cost}
 		res.Turns = final.NumTurns
 		for _, u := range final.ModelUsage {
-			res.InputTokens += u.Input
-			res.OutputTokens += u.Output
-			res.CacheReadTokens += u.CacheRead
-			res.CacheCreationTokens += u.CacheCreation
+			total.add(Usage{u.Input, u.Output, u.CacheRead, u.CacheCreation})
 		}
+		// A resumed or forked session's totals include what it spent before.
+		spent := total.since(req.Earlier)
+		res.CostUSD, res.Usage, res.Session = spent.CostUSD, spent.Usage, &total
 		for _, d := range final.Denials {
 			res.Denials = append(res.Denials, strings.TrimSpace(d.Tool+" "+summarise(d.Tool, d.Input, req.Dir)))
 		}
