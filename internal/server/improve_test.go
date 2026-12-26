@@ -133,6 +133,87 @@ func approveImprove(t *testing.T, h http.Handler, id string) engine.Run {
 	return waitForRun(t, h, "/api/runs/"+id, stopped)
 }
 
+// TestImproveAgent covers the choice of harness and model. Each command writes
+// its own name and model, and the first check fails, so there is a retry too.
+func TestImproveAgent(t *testing.T) {
+	h, home := newServer(t)
+	projects := t.TempDir()
+	repo := filepath.Join(projects, "ws")
+	fakeSelf(t, repo)
+	command := func(name string) config.Harness {
+		return config.Harness{Command: []string{"sh", "-c", `
+			mkdir -p .workstream
+			echo "feat: tweak" > .workstream/message.txt
+			if test -e .workstream/tried; then rm -f broken; else touch broken .workstream/tried; fi
+			echo "$1 $2" >> app.txt`, "sh", name, "{{model}}"}}
+	}
+	settings := telemetrySettings(t, h)
+	settings.ProjectsDir = projects
+	settings.DefaultHarness, settings.DefaultModel = "usual", "usual-model"
+	settings.Harnesses = map[string]config.Harness{"pi": command("pi"), "usual": command("usual"), "other": command("other")}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+
+	if got := decodeAPI[map[string]string](t, testAPI(t, h, "GET", "/api/improve", nil, 200)); got["harness"] != "pi" || got["model"] != "openrouter/auto-code@low" {
+		t.Errorf("the page is told of the wrong default: %v", got)
+	}
+
+	const standard = "openrouter/auto-code@low"
+	for _, c := range []struct{ name, harness, model, wantHarness, wantModel string }{
+		{"default", "", "", "pi", standard},
+		{"default named", "pi", " ", "pi", standard},
+		{"model only", "", "strong", "pi", "strong"},
+		{"both", " other ", " strong ", "other", "strong"},
+		{"switched harness, blank model", "other", "", "other", ""},
+		{"default harness of Settings, blank model", "usual", "", "usual", "usual-model"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := map[string]string{"request": "x", "harness": c.harness, "model": c.model}
+			started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", in, 200))
+			run := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+			attempts := run.Steps["change"].Attempts
+			if run.Status != engine.Waiting || len(attempts) != 2 {
+				t.Fatalf("run %s after %d attempts, want it waiting after 2", run.Status, len(attempts))
+			}
+			for i, a := range attempts {
+				if a.Harness != c.wantHarness || a.Model != c.wantModel {
+					t.Errorf("attempt %d = %s/%s, want %s/%s", i+1, a.Harness, a.Model, c.wantHarness, c.wantModel)
+				}
+			}
+		})
+	}
+
+	worktrees := func() int {
+		entries, err := os.ReadDir(filepath.Join(home, "worktrees"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	before := worktrees()
+	refuses := func(harness, model, want string) {
+		t.Helper()
+		in := map[string]string{"request": "x", "harness": harness, "model": model}
+		if b := testAPI(t, h, "POST", "/api/improve", in, 400); !strings.Contains(string(b), want) {
+			t.Errorf("got %s, want %q", b, want)
+		}
+	}
+	refuses("missing", "", "There is no harness called")
+	refuses("other", engine.LadderModel, "model ladder is empty")
+	if got := worktrees(); got != before {
+		t.Errorf("refused requests left %d worktrees", got-before)
+	}
+
+	settings.Ladder = []config.Rung{{Harness: "other", Model: "cheap"}}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	in := map[string]string{"request": "x", "model": engine.LadderModel}
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/improve", in, 200))
+	run := waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status != engine.Running })
+	// The ladder itself is not wired up in this server, only accepted.
+	if a := run.LaunchAgent; a == nil || a.Harness != "pi" || a.Model != engine.LadderModel {
+		t.Errorf("launch agent = %+v, want the ladder", a)
+	}
+}
+
 func TestImproveRefusals(t *testing.T) {
 	h, _ := newServer(t)
 	projects := t.TempDir()

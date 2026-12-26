@@ -246,9 +246,9 @@ The **Compare** page gives one task to two to six models at once, each in its ow
 
 ## Improve Workstream itself
 
-The **Improve** page takes a request for a small change to this app and makes it with one quick, cheap agent (`openrouter/auto-code@low` on Pi) and no plan. If the tests and a browser check pass, the run waits for you to read the diff. Once you approve, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.
+The **Improve** page takes a request for a small change to this app and makes it with one quick agent and no plan. The default agent is cheap (`openrouter/auto-code@low` on Pi); choose another harness or model on the page, such as Claude Code if you do not use Pi. If the tests and a browser check pass, the run waits for you to read the diff. Once you approve, the change is committed to your local `main`, pushed to `origin/main`, and installed. Restart Workstream to use it.
 
-To undo a change, `git revert` it, push the revert, and run `make install`. The workflow needs a clone of this repo in your projects folder, with `main` checked out and in sync with `origin/main`, permission to push to `origin/main`, Pi configured to use OpenRouter, and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the **Commit and rebase** step. A failure there goes back to the agent up to twice before the run stops, and you can then rerun the step. For bigger changes, run a normal workflow on the repo.
+To undo a change, `git revert` it, push the revert, and run `make install`. The workflow needs a clone of this repo in your projects folder, with `main` checked out and in sync with `origin/main`, permission to push to `origin/main`, the chosen harness installed and set up (for the default, Pi configured to use OpenRouter), and Chrome for the browser check. If you sign commits, a passphrase prompt can hold up or fail the **Commit and rebase** step. A failure there goes back to the agent up to twice before the run stops, and you can then rerun the step. For bigger changes, run a normal workflow on the repo.
 
 ## Safety
 

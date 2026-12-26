@@ -198,7 +198,7 @@ function RunView({ run }: { run: Run }) {
                   if (await attempt(() => del(`/runs/${run.id}`), "Run deleted")) navigate("/");
                 }}
               />
-              <Button icon={RotateCcw} tip="Start a new run with the same answers, which you can change first" onClick={() => (improving ? navigate("/improve", { state: run.inputs.request }) : comparing ? navigate("/compare", { state: { task: run.inputs.task, check: run.inputs.check, repo: run.workspace.repo } }) : navigate(`/start/${run.workflow_id}?from=${run.id}`))}>
+              <Button icon={RotateCcw} tip="Start a new run with the same answers, which you can change first" onClick={() => (improving ? navigate("/improve", { state: { request: run.inputs.request, agent: run.launch_agent } }) : comparing ? navigate("/compare", { state: { task: run.inputs.task, check: run.inputs.check, repo: run.workspace.repo } }) : navigate(`/start/${run.workflow_id}?from=${run.id}`))}>
                 Run again
               </Button>
             </>

@@ -50,19 +50,38 @@ func (s *Server) ownRepo() (string, error) {
 	return "", fmt.Errorf("Workstream's own code was not found. Clone https://%s into %s", modulePath, config.Expand(s.Config.Get().ProjectsDir))
 }
 
-// improvable tells the page which checkout would change, or why none can.
-func (s *Server) improvable(*http.Request) (any, error) {
-	repo, err := s.ownRepo()
-	if err != nil {
-		return map[string]string{"problem": err.Error()}, nil
+// improveWorkflow gives the built-in workflow and the agent it names.
+func improveWorkflow() (*workflow.Workflow, engine.AgentChoice, error) {
+	w, issues := workflow.Parse(improveYAML)
+	if len(issues) > 0 {
+		return nil, engine.AgentChoice{}, fmt.Errorf("The built-in workflow has a problem: %s", issues[0])
 	}
-	return map[string]string{"repo": repo}, nil
+	usual := w.Settings(w.Step("change"))
+	return w, engine.AgentChoice{Harness: usual.Harness, Model: usual.Model}, nil
+}
+
+// improvable tells the page which agent is the default, and which checkout
+// would change or why none can.
+func (s *Server) improvable(*http.Request) (any, error) {
+	_, usual, err := improveWorkflow()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{"harness": usual.Harness, "model": usual.Model}
+	if repo, err := s.ownRepo(); err != nil {
+		out["problem"] = err.Error()
+	} else {
+		out["repo"] = repo
+	}
+	return out, nil
 }
 
 // improve starts a run that changes Workstream itself, stopping once for approval of the diff.
 func (s *Server) improve(r *http.Request) (any, error) {
 	in, err := body[struct {
 		Request string `json:"request"`
+		Harness string `json:"harness"` // blank takes the workflow's
+		Model   string `json:"model"`   // blank takes the workflow's, or a different harness's own default
 	}](r)
 	if err != nil {
 		return nil, err
@@ -74,9 +93,27 @@ func (s *Server) improve(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, issues := workflow.Parse(improveYAML)
-	if len(issues) > 0 {
-		return nil, fmt.Errorf("The built-in workflow has a problem: %s", issues[0])
+	w, usual, err := improveWorkflow()
+	if err != nil {
+		return nil, err
+	}
+	agent := engine.AgentChoice{Harness: strings.TrimSpace(in.Harness), Model: strings.TrimSpace(in.Model)}
+	if agent.Harness == "" {
+		agent.Harness = usual.Harness
+	}
+	if agent.Model == "" && agent.Harness == usual.Harness {
+		agent.Model = usual.Model
+	}
+	// Checked before a worktree is made, which would otherwise be left behind.
+	if _, err := s.Harness(agent.Harness); err != nil {
+		return nil, err
+	}
+	if _, model := s.ResolveAgent(agent.Harness, agent.Model); model == engine.LadderModel && len(s.Config.Get().Ladder) == 0 {
+		return nil, errors.New("The model ladder is empty. Add models to it in Settings")
+	}
+	var launchAgent *engine.AgentChoice
+	if agent != usual {
+		launchAgent = &agent
 	}
 	inputs := map[string]string{"request": in.Request}
 	id, title := engine.NewID(), defaultTitle(w, inputs)
@@ -84,7 +121,7 @@ func (s *Server) improve(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Engine.StartWithMode(id, title, improveID, w, inputs, ws, nil, false, s.Config.Get().RunBudgetUSD); err != nil {
+	if err := s.Engine.StartWithMode(id, title, improveID, w, inputs, ws, launchAgent, false, s.Config.Get().RunBudgetUSD); err != nil {
 		return nil, err
 	}
 	return map[string]string{"id": id}, nil

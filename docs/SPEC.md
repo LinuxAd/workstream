@@ -353,12 +353,13 @@ workstream cancel <run>
 
 ### Improving Workstream
 
-The Improve page takes a request in a text box and starts a run that changes Workstream's own code: small and cheap, with no plan or agent review, and one handoff to approve the diff. `POST /api/improve` (`{request}`) starts it in a separate worktree. `GET /api/improve` gives the checkout it would change, or the `problem` that prevents it.
+The Improve page takes a request in a text box and starts a run that changes Workstream's own code: small and cheap, with no plan or agent review, and one handoff to approve the diff. `POST /api/improve` (`{request, harness, model}`) starts it in a separate worktree. `GET /api/improve` gives the default `harness` and `model`, and the checkout it would change or the `problem` that prevents it.
 
-The workflow is `internal/server/improve.yaml`, embedded in the binary so that the page works whatever sources are set up **(call)**. It is not in the library, its id is `improve` with no source, and the command line cannot start it. **Run again** returns to the page with the same request.
+The workflow is `internal/server/improve.yaml`, embedded in the binary so that the page works whatever sources are set up **(call)**. It is not in the library, its id is `improve` with no source, and the command line cannot start it. **Run again** returns to the page with the same request and agent.
 
 - **Which repo.** The most recently used clone in the projects folder whose `go.mod` names this module. It must be on `main`, because the run branches from what is checked out. Uncommitted work there is not included.
-- **Change.** One Pi agent step with `openrouter/auto-code@low` at low effort. Free models proved too unreliable for this **(call)**. It also writes the commit message.
+- **Agent.** `harness` and `model` are optional, and `ladder` is allowed. They become the run's launch agent, so they also apply to every retry. With neither, or a blank model on the default harness, the workflow's own choice stands. A blank model on another harness means that harness's default. The choice is checked before a worktree is made. Pi is needed only if it is the harness used.
+- **Change.** One agent step at low effort, by default Pi with `openrouter/auto-code@low`. Free models proved too unreliable for this **(call)**. It also writes the commit message.
 - **Check.** `make test build smoke`, with up to two loops back to the agent. `make smoke` loads the main pages in headless Chrome against a separate copy of the app, and fails if one does not draw or writes to the console, watching each until its requests have finished and a few seconds beyond.
 - **Approve.** A person reads the diff, and can send it back with changes. If a later conflict goes back to the agent, the new diff needs approval too.
 - **Commit and rebase.** Makes one commit, without AI attribution lines. If `main` has moved on, it rebases and repeats the checks. A rebase that fails, such as on a conflict, is undone and sent back to the agent to resolve, as are failed checks, up to twice.
@@ -389,7 +390,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned |
 | **Draft with AI** | Describe a task or a change to an existing workflow, then review the resulting YAML. Choose a harness and, where supported, a model for this draft only. The same choice is used on the validation retry. |
-| **Improve** | Ask for a small change to Workstream itself, and see recent ones |
+| **Improve** | Ask for a small change to Workstream itself, choosing the agent, and see recent ones |
 | **Compare** | Give one task to several models, and see which did it, at what cost |
 | **Scoreboard** | How each model has done: held, failed, cost per held result and time |
 | **Settings** | Projects folder, defaults, sources, harnesses, notifications, optional local usage counts |
