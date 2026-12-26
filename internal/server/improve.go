@@ -122,7 +122,7 @@ func (s *Server) improve(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if err := s.Engine.StartWithMode(id, title, improveID, w, inputs, ws, launchAgent, false, s.Config.Get().RunBudgetUSD); err != nil {
-		return nil, err
+		return nil, s.undoLaunch(id, ws, err)
 	}
 	return map[string]string{"id": id}, nil
 }

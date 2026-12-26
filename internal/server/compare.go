@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/LinuxAd/workstream/internal/config"
@@ -100,8 +103,8 @@ func (s *Server) compare(r *http.Request) (any, error) {
 		titles[i] = fmt.Sprintf("%s (%s)", defaultTitle(w, inputs), name)
 		ws, err := s.worktree(repo, ids[i], titles[i], commit)
 		if err != nil {
-			for _, ws := range made {
-				err = errors.Join(err, ws.RemoveWorktree())
+			for j, ws := range made {
+				err = s.undoLaunch(ids[j], ws, err)
 			}
 			return nil, err
 		}
@@ -109,6 +112,10 @@ func (s *Server) compare(r *http.Request) (any, error) {
 	}
 	for i := range in.Contenders {
 		if err := s.Engine.StartInGroup(group, ids[i], titles[i], compareID, w, inputs, made[i], &in.Contenders[i], budget); err != nil {
+			// Any contenders already started carry on.
+			for j := i; j < len(made); j++ {
+				err = s.undoLaunch(ids[j], made[j], err)
+			}
 			return nil, err
 		}
 	}
@@ -332,6 +339,10 @@ func (s *Server) keepComparison(r *http.Request) (any, error) {
 	if _, err := workspace.Git(repo, "apply", "--check", "--index", patchPath); err != nil {
 		return nil, fmt.Errorf("The changes do not apply cleanly to the repo: %w", err)
 	}
+	undo, err := newKeepUndo(target.Workspace, tree)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := workspace.Git(repo, "apply", "--index", patchPath); err != nil {
 		return nil, err
 	}
@@ -340,10 +351,7 @@ func (s *Server) keepComparison(r *http.Request) (any, error) {
 		msg = target.Title
 	}
 	if _, err := workspace.Git(repo, "commit", "-q", "-m", msg); err != nil {
-		if _, rollbackErr := workspace.Git(repo, "apply", "--reverse", "--index", patchPath); rollbackErr != nil {
-			return nil, fmt.Errorf("commit failed: %v; could not undo the applied changes: %w", err, rollbackErr)
-		}
-		return nil, err
+		return nil, undo.run(err)
 	}
 	commit, err := workspace.Git(repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -358,4 +366,91 @@ func (s *Server) keepComparison(r *http.Request) (any, error) {
 		out["branch"] = branch
 	}
 	return out, nil
+}
+
+// keepUndo puts a clean checkout back as it was before a patch was applied,
+// whatever a commit hook has done to the patched files since.
+type keepUndo struct {
+	repo           string
+	added, changed []string // paths the patch touches; changed ones are in HEAD
+	dirs           []string // folders the patch will create, deepest first
+}
+
+// newKeepUndo must be called before the changes from ws.Base to tree are applied.
+func newKeepUndo(ws workspace.Workspace, tree string) (keepUndo, error) {
+	u := keepUndo{repo: ws.Repo}
+	out, err := workspace.Git(ws.Path, "diff", "--name-status", "--no-renames", "-z", ws.Base, tree)
+	if err != nil {
+		return u, err
+	}
+	parts := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(parts); i += 2 {
+		path := parts[i+1]
+		if parts[i] != "A" {
+			u.changed = append(u.changed, path)
+			continue
+		}
+		u.added = append(u.added, path)
+		for dir := filepath.Dir(path); dir != "." && !slices.Contains(u.dirs, dir); dir = filepath.Dir(dir) {
+			if st, err := os.Lstat(filepath.Join(u.repo, dir)); err != nil || !st.IsDir() {
+				u.dirs = append(u.dirs, dir)
+			}
+		}
+	}
+	slices.SortFunc(u.dirs, func(a, b string) int { return len(b) - len(a) })
+	return u, nil
+}
+
+// run returns commitErr, adding anything that is still not as it was.
+func (u keepUndo) run(commitErr error) error {
+	if err := u.restore(); err != nil {
+		return errors.Join(commitErr, fmt.Errorf("Could not undo the applied changes: %w", err))
+	}
+	status, err := workspace.Git(u.repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return errors.Join(commitErr, err)
+	}
+	if status == "" {
+		return commitErr
+	}
+	var left []string
+	for entry := range strings.SplitSeq(strings.TrimSuffix(status, "\x00"), "\x00") {
+		left = append(left, strconv.Quote(entry[len("XY "):]))
+	}
+	slices.Sort(left)
+	return errors.Join(commitErr, fmt.Errorf("The kept changes were undone, but other files changed during the commit and were left alone: %s", strings.Join(left, ", ")))
+}
+
+func (u keepUndo) restore() error {
+	if err := u.gitPaths(slices.Concat(u.added, u.changed), "reset", "-q"); err != nil {
+		return err
+	}
+	var problems error
+	for _, path := range u.added {
+		if err := os.Remove(filepath.Join(u.repo, path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			problems = errors.Join(problems, err)
+		}
+	}
+	for _, dir := range u.dirs {
+		os.Remove(filepath.Join(u.repo, dir)) // fails if a hook left something in it
+	}
+	if len(u.changed) == 0 {
+		return problems
+	}
+	return errors.Join(problems, u.gitPaths(u.changed, "restore", "--source=HEAD", "--staged", "--worktree"))
+}
+
+// gitPaths runs git on exactly these paths, however many or oddly named.
+func (u keepUndo) gitPaths(paths []string, args ...string) error {
+	f, err := os.CreateTemp("", "workstream-keep-*.paths")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(":(top,literal)" + strings.Join(paths, "\x00:(top,literal)"))
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	_, err = workspace.Git(u.repo, append(args, "--pathspec-from-file="+f.Name(), "--pathspec-file-nul")...)
+	return err
 }

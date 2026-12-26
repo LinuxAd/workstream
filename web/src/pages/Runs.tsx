@@ -80,7 +80,7 @@ function ScheduledRuns() {
             <h3>{s.name}</h3>
             {s.kind === "cron" && s.cron && <p>Cron: <code>{s.cron}</code></p>}
             {s.next_run_at && <p>Next run: {new Date(s.next_run_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</p>}
-            {s.last_error && <Failure>Could not start: {s.last_error}</Failure>}
+            {s.last_error && <Failure>Last launch: {s.last_error}</Failure>}
             <footer>
               {s.last_run_id && <Link to={`/runs/${s.last_run_id}`}>Last run</Link>}
               <ConfirmButton confirm="Remove schedule?" onClick={() => attempt(async () => {

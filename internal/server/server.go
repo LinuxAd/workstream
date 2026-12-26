@@ -48,6 +48,7 @@ type Server struct {
 	claudeUsageMu sync.Mutex
 	claudeUsage   *harness.ClaudeUsageStore
 	schedulesMu   sync.Mutex
+	launchingMu   sync.Mutex // held while due schedules launch
 	scheduleClock func() time.Time
 }
 
@@ -403,7 +404,11 @@ func (s *Server) startRun(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.launchRun(in)
+	p, err := s.prepareRun(in)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.launch(p)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +479,7 @@ func (s *Server) prepareRun(in runRequest) (*preparedRun, error) {
 
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:
-		if slug(in.Project, 80) == "" {
+		if slug(in.Project, maxProjectName) == "" {
 			return nil, errors.New("Name the project")
 		}
 	case workflow.WorkspaceRepo:
@@ -508,16 +513,13 @@ func resolveScaffold(d *library.Detail) string {
 	return filepath.Join(sourceDir, filepath.FromSlash(d.Workflow.Scaffold))
 }
 
-func (s *Server) launchRun(in runRequest) (string, error) {
-	p, err := s.prepareRun(in)
-	if err != nil {
-		return "", err
-	}
+func (s *Server) launch(p *preparedRun) (string, error) {
 	id := engine.NewID()
 	var ws workspace.Workspace
+	var err error
 	switch p.wf.Workspace {
 	case workflow.WorkspaceNew:
-		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), slug(p.project, 80)))
+		ws, err = workspace.New("new", s.projectPath(slug(p.project, maxProjectName)))
 	case workflow.WorkspaceRepo:
 		if p.inPlace {
 			ws, err = workspace.InPlace(config.Expand(p.repo))
@@ -528,12 +530,29 @@ func (s *Server) launchRun(in runRequest) (string, error) {
 		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
 	}
 	if err != nil {
-		return "", err
+		return "", s.undoLaunch(id, ws, err)
 	}
 	if err := s.Engine.StartWithMode(id, p.title, p.workflowID, p.wf, p.inputs, ws, p.launchAgent, p.yolo, p.budget); err != nil {
-		return "", err
+		return "", s.undoLaunch(id, ws, err)
 	}
 	return id, nil
+}
+
+// undoLaunch removes what was made for a run that failed to start, and returns
+// err with any trouble doing so. The engine refuses a run only before any of
+// its steps can start.
+func (s *Server) undoLaunch(id string, ws workspace.Workspace, err error) error {
+	undo := errors.Join(ws.Discard(), os.RemoveAll(filepath.Join(s.Config.Home, "runs", id)))
+	if undo == nil {
+		return err
+	}
+	return errors.Join(err, fmt.Errorf("Could not remove what was made for the run: %w", undo))
+}
+
+const maxProjectName = 80
+
+func (s *Server) projectPath(name string) string {
+	return filepath.Join(config.Expand(s.Config.Get().ProjectsDir), name)
 }
 
 // worktree gives a run its own checkout and branch of repo.
@@ -578,11 +597,11 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 	}
 	switch d.Workflow.Workspace {
 	case workflow.WorkspaceNew:
-		name := slug(title, 80)
+		name := slug(title, maxProjectName)
 		if name == "" {
 			name = id
 		}
-		ws, err = workspace.New("new", filepath.Join(config.Expand(s.Config.Get().ProjectsDir), name))
+		ws, err = workspace.New("new", s.projectPath(name))
 	case workflow.WorkspaceRepo:
 		repo := parent.Workspace.Repo
 		if repo == "" && parent.Workspace.Type == workflow.WorkspaceRepo {
@@ -596,10 +615,10 @@ func (s *Server) StartChild(parent engine.Run, parentStep, workflowRef, title st
 		ws, err = workspace.New("scratch", filepath.Join(s.Config.Home, "runs", id, "workspace"))
 	}
 	if err != nil {
-		return "", err
+		return "", s.undoLaunch(id, ws, err)
 	}
 	if err := s.Engine.StartChild(parent.ID, parentStep, id, title, d.ID, d.Workflow, inputs, ws, parent.LaunchAgent); err != nil {
-		return "", err
+		return "", s.undoLaunch(id, ws, err)
 	}
 	return id, nil
 }

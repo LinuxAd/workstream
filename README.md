@@ -212,7 +212,7 @@ It uses `http://127.0.0.1:4400`, or `WORKSTREAM_URL`.
 
 On a workflow's **Start** page, change **When to run** to **Once, later** or **Cron schedule** and enter a time or 5-field cron expression (such as `0 9 * * 1-5`). Workstream saves the launch options and always starts scheduled runs in Yolo mode. Review the workflow and its shell commands before scheduling it.
 
-Cron schedules use `minute hour day month weekday` in the Workstream server's local time. Existing daily schedules keep their time and appear as cron expressions. The browser can be closed, but the server has to be running to launch a run. When it comes back, it makes one launch attempt per overdue schedule, not one for every missed occurrence. See upcoming launches, the last run or launch error, and cancel schedules on the **Runs** page.
+Cron schedules use `minute hour day month weekday` in the Workstream server's local time. Existing daily schedules keep their time and appear as cron expressions. The browser can be closed, but the server has to be running to launch a run. When it comes back, it makes one launch attempt per overdue schedule, not one for every missed occurrence. A launch is skipped while the schedule's previous run is unfinished. A workflow that makes a new project adds the date to the folder name when the name is already used. Without a spending cap, each launch can spend without limit. See upcoming launches, the last run, any launch error or skip, and cancel schedules on the **Runs** page.
 
 ## Yolo mode
 
@@ -242,7 +242,7 @@ scrape_configs:
 
 ## Compare models
 
-The **Compare** page gives one task to two to six models at once, each in its own worktree from the same commit, and runs your check command on each result. It shows cost, time, tokens and lines changed side by side; mark the best one and it counts on the Scoreboard. Choose **Keep** on a finished contender to commit its changes to the original repository’s current branch without marking it the winner. The checkout must be clean and the changes must apply without conflicts. One comparison is weak evidence, because results vary between runs.
+The **Compare** page gives one task to two to six models at once, each in its own worktree from the same commit, and runs your check command on each result. It shows cost, time, tokens and lines changed side by side; mark the best one and it counts on the Scoreboard. Choose **Keep** on a finished contender to commit its changes to the original repository’s current branch without marking it the winner. The checkout must be clean and the changes must apply without conflicts; if a commit hook refuses them, they are undone. One comparison is weak evidence, because results vary between runs.
 
 ## Improve Workstream itself
 

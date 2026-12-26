@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/LinuxAd/workstream/internal/engine"
+	"github.com/LinuxAd/workstream/internal/workflow"
+	"github.com/LinuxAd/workstream/internal/workspace"
 )
 
 const (
@@ -201,9 +203,14 @@ func (s *Server) deleteSchedule(r *http.Request) (any, error) {
 }
 
 func (s *Server) runDueSchedules(now time.Time) {
+	// Held until each launch is recorded, so that a schedule's previous run is known.
+	s.launchingMu.Lock()
+	defer s.launchingMu.Unlock()
+
 	type pending struct {
-		id  string
-		req runRequest
+		id     string
+		req    runRequest
+		repeat bool
 	}
 	var due []pending
 
@@ -221,12 +228,16 @@ func (s *Server) runDueSchedules(now time.Time) {
 			continue
 		}
 		changed = true
-		req := sc.Run
-		req.Yolo = true
-		due = append(due, pending{id: sc.ID, req: req})
-		last := now
-		sc.LastRunAt = &last
-		sc.LastError = ""
+		if sc.Kind == scheduleKindCron && s.unfinished(sc.LastRunID) {
+			sc.LastError = fmt.Sprintf("Skipped the %s launch because the previous run has not finished", sc.NextRunAt.In(now.Location()).Format("15:04"))
+		} else {
+			req := sc.Run
+			req.Yolo = true
+			due = append(due, pending{id: sc.ID, req: req, repeat: sc.Kind == scheduleKindCron})
+			last := now
+			sc.LastRunAt = &last
+			sc.LastError = ""
+		}
 		if sc.Kind == scheduleKindOnce {
 			sc.Enabled = false
 			sc.NextRunAt = nil
@@ -257,7 +268,7 @@ func (s *Server) runDueSchedules(now time.Time) {
 	s.schedulesMu.Unlock()
 
 	for _, item := range due {
-		runID, err := s.launchRun(item.req)
+		runID, err := s.launchScheduled(item.req, item.repeat, now)
 		s.schedulesMu.Lock()
 		list, loadErr := s.loadSchedulesLocked()
 		if loadErr != nil {
@@ -277,6 +288,42 @@ func (s *Server) runDueSchedules(now time.Time) {
 			}
 		}
 		s.schedulesMu.Unlock()
+	}
+}
+
+func (s *Server) unfinished(runID string) bool {
+	return slices.ContainsFunc(s.Engine.List(), func(r engine.Summary) bool {
+		return r.ID == runID && (r.Status == engine.Pending || r.Status == engine.Running || r.Status == engine.Waiting)
+	})
+}
+
+func (s *Server) launchScheduled(req runRequest, repeat bool, now time.Time) (string, error) {
+	p, err := s.prepareRun(req)
+	if err != nil {
+		return "", err
+	}
+	if repeat && p.wf.Workspace == workflow.WorkspaceNew {
+		if p.project, err = s.freeProjectName(p.project, now); err != nil {
+			return "", err
+		}
+	}
+	return s.launch(p)
+}
+
+// freeProjectName returns project's folder name, adding the date and then a
+// number if earlier launches have used it.
+func (s *Server) freeProjectName(project string, now time.Time) (string, error) {
+	date := now.Format("-2006-01-02")
+	suffix := ""
+	for n := 1; ; n++ {
+		name := slug(project, maxProjectName-len(suffix)) + suffix
+		if free, err := workspace.Free(s.projectPath(name)); free || err != nil {
+			return name, err
+		}
+		suffix = date
+		if n > 1 {
+			suffix = fmt.Sprintf("%s-%d", date, n)
+		}
 	}
 }
 

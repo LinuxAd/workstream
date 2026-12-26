@@ -81,6 +81,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
     ? { harness: selectedLaunchHarness, model: effectiveLaunchModel }
     : undefined;
   const agents = w.steps.filter((s) => s.type === "agent");
+  const canSpend = agents.length > 0 || orchestrator;
   const fixed = agents.filter((s) => s.harness && s.harness !== (harness || usual));
   const unlimited = agents.filter((s) => {
     const limit = s.permissions ?? w.defaults.permissions ?? "";
@@ -211,7 +212,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
         </>}
         {full.length > 0 && <Failure>These steps run without any permission checks: {full.map((s) => s.name).join(", ")}</Failure>}
 
-        {agents.length + Number(orchestrator) > 0 && (
+        {canSpend && (
           <Labelled label="Spending cap ($)" help="The most this run and its child runs may spend, at API prices. Leave empty for no cap. Command harnesses report no cost, so the cap cannot see them.">
             <input type="number" min={0} step="any" value={cap} onChange={(e) => setCap(e.target.value)} placeholder="No cap" />
           </Labelled>
@@ -230,6 +231,7 @@ function StartForm({ workflow: w, settings, repos, previous, source, name }: { w
         {when === "cron" && <Labelled label="Cron expression" help="Minute hour day month weekday, in the server's local time. Example: 0 9 * * 1-5." required>
           <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * *" spellCheck={false} />
         </Labelled>}
+        {when === "cron" && canSpend && !(Number(cap) > 0) && <p className="help">There is no spending cap, so each launch can spend without limit.</p>}
         <div className="labelled">
           {scheduled ? <strong>Scheduled runs always use Yolo mode.</strong> : <Switch checked={yolo} onChange={setYolo} tip="Let an agent make decisions instead of asking you">Yolo mode</Switch>}
           <span className="help">An agent will review handoffs, fill forms and answer questions without you, including in child runs. It may make consequential decisions and incur extra cost. Runs can still fail.</span>

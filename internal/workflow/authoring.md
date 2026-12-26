@@ -79,7 +79,7 @@ Individual agent steps can override this with their own `context` list. Omitting
 
 | Value | The run works in |
 |---|---|
-| `new` | A new project folder with its own git repo |
+| `new` | A new project folder with its own git repo. A cron schedule adds the date to a name that is already used |
 | `repo` | An existing repo, by default in a separate worktree and branch |
 | `scratch` | A private folder, for research and writing |
 

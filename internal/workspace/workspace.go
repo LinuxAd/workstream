@@ -24,6 +24,8 @@ type Workspace struct {
 	Repo   string `json:"repo,omitempty"`   // the original repo, when Path is a worktree
 	Branch string `json:"branch,omitempty"` // the worktree's branch
 	Base   string `json:"base"`             // git tree of the starting contents
+
+	existed bool // New was given a folder that was already there
 }
 
 // Git runs git in dir and returns its trimmed output.
@@ -49,23 +51,41 @@ func git(dir string, env []string, args ...string) (string, error) {
 	return strings.TrimRight(out.String(), "\n"), nil
 }
 
+// Free reports whether New can make a project at path: nothing is there, or
+// only an empty folder.
+func Free(path string) (bool, error) {
+	entries, err := os.ReadDir(path)
+	if err == nil {
+		return len(entries) == 0, nil
+	}
+	_, err = os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
 // New creates an empty project with its own repository.
 func New(kind, path string) (Workspace, error) {
-	entries, err := os.ReadDir(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	free, err := Free(path)
+	if err != nil {
 		return Workspace{}, err
 	}
-	if len(entries) > 0 {
+	if !free {
 		return Workspace{}, fmt.Errorf("%s already exists and is not empty", path)
 	}
+	_, err = os.Stat(path)
+	w := Workspace{Type: kind, Path: path, existed: err == nil}
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		return Workspace{}, err
 	}
 	if _, err := Git(path, "init", "-q"); err != nil {
-		return Workspace{}, err
+		return Workspace{}, errors.Join(err, w.Discard())
 	}
-	base, err := Snapshot(path)
-	return Workspace{Type: kind, Path: path, Base: base}, err
+	if w.Base, err = Snapshot(path); err != nil {
+		return Workspace{}, errors.Join(err, w.Discard())
+	}
+	return w, nil
 }
 
 // InPlace works directly in an existing repo.
@@ -89,14 +109,57 @@ func Worktree(repo, path, branch string, from ...string) (Workspace, error) {
 	if _, err := Git(root, "rev-parse", "--verify", "-q", "HEAD"); err != nil {
 		return Workspace{}, fmt.Errorf("%s has no commits yet, so it cannot have a worktree. Commit something, or work in place", root)
 	}
+	// Git can fail after making the branch and folder, so they must be known to be new.
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return Workspace{}, errors.Join(fmt.Errorf("%s already exists", path), err)
+	}
+	if hasBranch(root, branch) {
+		return Workspace{}, fmt.Errorf("%s already has a branch named %s", root, branch)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return Workspace{}, err
 	}
+	w := Workspace{Type: "repo", Path: path, Repo: root, Branch: branch}
 	if _, err := Git(root, append([]string{"worktree", "add", "-q", "-b", branch, path}, from...)...); err != nil {
-		return Workspace{}, err
+		return Workspace{}, errors.Join(err, w.Discard())
 	}
-	base, err := Snapshot(path)
-	return Workspace{Type: "repo", Path: path, Repo: root, Branch: branch, Base: base}, err
+	if w.Base, err = Snapshot(path); err != nil {
+		return Workspace{}, errors.Join(err, w.Discard())
+	}
+	return w, nil
+}
+
+func hasBranch(repo, branch string) bool {
+	_, err := Git(repo, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	return err == nil
+}
+
+// Discard undoes New or Worktree for a run that never started. It does nothing
+// to a repo worked on in place.
+func (w Workspace) Discard() error {
+	switch {
+	case w.Repo != "":
+		if err := os.RemoveAll(w.Path); err != nil {
+			return err
+		}
+		// This fails if git never recorded the worktree. If it is still recorded,
+		// git refuses to delete the branch below.
+		Git(w.Repo, "worktree", "remove", "--force", "--force", w.Path)
+		if !hasBranch(w.Repo, w.Branch) {
+			return nil
+		}
+		_, err := Git(w.Repo, "branch", "-D", w.Branch)
+		return err
+	case w.Type == "repo" || w.Path == "":
+		return nil
+	case !w.existed:
+		return os.RemoveAll(w.Path)
+	}
+	entries, err := os.ReadDir(w.Path)
+	for _, e := range entries {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(w.Path, e.Name())))
+	}
+	return err
 }
 
 // RemoveWorktree deletes a worktree and any uncommitted work in it. Its branch

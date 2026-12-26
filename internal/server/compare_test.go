@@ -3,6 +3,8 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,4 +134,81 @@ func TestCompare(t *testing.T) {
 	if head := gitIn(t, repo, "rev-parse", "HEAD"); head != kept.Commit {
 		t.Fatalf("HEAD moved after conflict: %q", head)
 	}
+}
+
+func TestKeepUndoesARefusedCommit(t *testing.T) {
+	h, _ := newServer(t)
+	repo := newRepo(t)
+	const odd = ":(glob)* é\n\"x\""
+	for _, name := range []string{"gone.txt", "other.txt", "swap", "pack/x", odd} {
+		write(t, filepath.Join(repo, name), "old\n")
+	}
+	write(t, filepath.Join(repo, ".gitignore"), "*.log\n")
+	commitAll(t, repo, "more")
+	if err := os.Mkdir(filepath.Join(repo, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(repo, "build.log"), "ignored\n")
+
+	settings := telemetrySettings(t, h)
+	script := `set -e
+echo changed > app.txt; echo changed > "$1"; rm gone.txt
+rm swap; mkdir swap; echo changed > swap/x
+rm -r pack; echo changed > pack
+mkdir -p empty made/deep; echo changed > empty/a; echo changed > made/deep/b; echo changed > made/c; echo changed > "*"; echo changed > -dash
+echo done`
+	settings.Harnesses = map[string]config.Harness{"fake": {Command: []string{"sh", "-c", script, "fake", odd, "{{model}}"}}}
+	testAPI(t, h, "PUT", "/api/settings", settings, 200)
+	contenders := []engine.AgentChoice{{Harness: "fake", Model: "a"}, {Harness: "fake", Model: "b"}}
+	group := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/compare", map[string]any{"task": "x", "repo": repo, "contenders": contenders}, 200)).ID
+	id := decodeAPI[comparisonReply](t, testAPI(t, h, "GET", "/api/compare/"+group, nil, 200)).Contenders[0].Run
+	waitForRun(t, h, "/api/runs/"+id, finished)
+
+	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	write(t, hook, `#!/bin/sh
+for f in app.txt swap/x made/c pack empty/a; do echo formatted >> $f; done
+git add app.txt made/c
+git rm -q --cached empty/a -f
+if [ -e .git/meddle ]; then echo changed > other.txt; echo log > "hook output"; fi
+echo hook says no
+exit 1
+`)
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keep := func() string {
+		return decodeAPI[struct{ Error string }](t, testAPI(t, h, "POST", "/api/compare/"+group+"/keep", map[string]string{"run": id}, 400)).Error
+	}
+	head := gitIn(t, repo, "rev-parse", "HEAD")
+	files := dirNames(t, repo)
+
+	if got := keep(); got != "git commit: hook says no" {
+		t.Errorf("error = %q", got)
+	}
+	if got := gitIn(t, repo, "status", "--porcelain", "--untracked-files=all"); got != "" {
+		t.Fatalf("checkout left modified:\n%s", got)
+	}
+	if got := dirNames(t, repo); !slices.Equal(got, files) {
+		t.Errorf("repo holds %q, want %q", got, files)
+	}
+
+	write(t, filepath.Join(repo, ".git", "meddle"), "")
+	got := keep()
+	if !strings.Contains(got, "hook says no") || !strings.Contains(got, `"hook output", "other.txt"`) || strings.Contains(got, "app.txt") {
+		t.Errorf("error = %q", got)
+	}
+	if got := gitIn(t, repo, "status", "--porcelain", "--untracked-files=all"); got != " M other.txt\n?? \"hook output\"" {
+		t.Errorf("status = %q, want only the hook's own changes", got)
+	}
+	if got := gitIn(t, repo, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved to %s", got)
+	}
+
+	gitIn(t, repo, "checkout", "--", "other.txt")
+	for _, path := range []string{hook, filepath.Join(repo, "hook output")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testAPI(t, h, "POST", "/api/compare/"+group+"/keep", map[string]string{"run": id}, 200)
 }

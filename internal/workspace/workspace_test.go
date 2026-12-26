@@ -240,3 +240,75 @@ func TestCopyScaffold(t *testing.T) {
 		t.Error("expected error for symlink in scaffold")
 	}
 }
+
+func TestWorktreeThatFailsPartWayLeavesNothing(t *testing.T) {
+	dir := repo(t)
+	hook := filepath.Join(dir, ".git", "hooks", "post-checkout")
+	write(t, dir, ".git/hooks/post-checkout", "#!/bin/sh\necho hook says no >&2\nexit 1\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wt")
+	if _, err := Worktree(dir, path, "workstream/x"); err == nil || !strings.Contains(err.Error(), "hook says no") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("worktree: %v", err)
+	}
+	if left, _ := Git(dir, "branch", "--list", "workstream/x"); left != "" {
+		t.Errorf("branch = %q", left)
+	}
+	os.Remove(hook)
+	if _, err := Worktree(dir, path, "workstream/x"); err != nil {
+		t.Errorf("retry: %v", err)
+	}
+}
+
+func TestWorktreeKeepsABranchAndFolderItDidNotMake(t *testing.T) {
+	dir := repo(t)
+	if _, err := Git(dir, "branch", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wt")
+	if _, err := Worktree(dir, path, "mine"); err == nil {
+		t.Error("used a branch that already existed")
+	}
+	write(t, path, "mine.txt", "x")
+	if _, err := Worktree(dir, path, "other"); err == nil {
+		t.Error("used a folder that already existed")
+	}
+	if left, _ := Git(dir, "branch", "--format=%(refname:short)", "--list", "mine", "other"); left != "mine" {
+		t.Errorf("branches = %q, want mine", left)
+	}
+	if _, err := os.Stat(filepath.Join(path, "mine.txt")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestNewThatFailsPartWayLeavesNothing(t *testing.T) {
+	template := t.TempDir()
+	write(t, template, "config", "[broken\n")
+	parent := t.TempDir()
+	empty := filepath.Join(parent, "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_TEMPLATE_DIR", template)
+	for _, name := range []string{"fresh", "empty"} {
+		if _, err := New("new", filepath.Join(parent, name)); err == nil {
+			t.Fatal("a broken template was accepted")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(parent, "fresh")); !os.IsNotExist(err) {
+		t.Errorf("fresh: %v", err)
+	}
+	if left, err := os.ReadDir(empty); err != nil || len(left) != 0 {
+		t.Errorf("empty holds %v, %v", left, err)
+	}
+	os.Unsetenv("GIT_TEMPLATE_DIR")
+	for _, name := range []string{"fresh", "empty"} {
+		if _, err := New("new", filepath.Join(parent, name)); err != nil {
+			t.Errorf("retry of %s: %v", name, err)
+		}
+	}
+}
