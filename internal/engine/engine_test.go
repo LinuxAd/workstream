@@ -63,6 +63,7 @@ type fixture struct {
 	dir     string
 	ws      string
 	metrics *telemetry.Store
+	reopen  func() // set by startWithChildren: a new engine on the same directory
 }
 
 func newFixture(t *testing.T, fn func(context.Context, int, harness.Request) (string, error)) *fixture {
@@ -540,7 +541,8 @@ func TestDeleteFailedWorktreeRun(t *testing.T) {
 	}
 }
 
-func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx context.Context, n int, req harness.Request) (string, error)) (*fixture, *[]string) {
+// startWithChildren calls each gate just before the nth child run is created.
+func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx context.Context, n int, req harness.Request) (string, error), gates ...func(n int)) (*fixture, *[]string) {
 	t.Helper()
 	var started []string
 	var smu sync.Mutex
@@ -549,30 +551,37 @@ func startWithChildren(t *testing.T, src string, childYAML string, fn func(ctx c
 	if len(issues) > 0 {
 		t.Fatal(issues)
 	}
-	e, err := New(Options{
-		Dir:         f.dir,
-		Home:        f.dir,
-		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
-		MaxParallel: func() int { return 4 },
-		Telemetry:   f.metrics,
-		OnUpdate:    func(Update) {},
-		Notify:      func(Summary, string) {},
-		StartChild: func(parent Run, stepID, ref, title string, inputs map[string]string) (string, error) {
-			smu.Lock()
-			id := fmt.Sprintf("child-%s-%d", stepID, len(started)+1)
-			started = append(started, title+"|"+inputs["task"])
-			smu.Unlock()
-			w := *childW
-			if err := f.e.StartChild(parent.ID, stepID, id, title, "s/"+ref, &w, inputs, workspace.Workspace{Path: t.TempDir()}); err != nil {
-				return "", err
-			}
-			return id, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	f.reopen = func() {
+		e, err := New(Options{
+			Dir:         f.dir,
+			Home:        f.dir,
+			Harness:     func(string) (harness.Harness, error) { return f.h, nil },
+			MaxParallel: func() int { return 4 },
+			Telemetry:   f.metrics,
+			OnUpdate:    func(Update) {},
+			Notify:      func(Summary, string) {},
+			StartChild: func(parent Run, stepID, ref, title string, inputs map[string]string) (string, error) {
+				smu.Lock()
+				n := len(started) + 1
+				id := fmt.Sprintf("child-%s-%d", stepID, n)
+				started = append(started, title+"|"+inputs["task"])
+				smu.Unlock()
+				for _, gate := range gates {
+					gate(n)
+				}
+				w := *childW
+				if err := f.e.StartChild(parent.ID, stepID, id, title, "s/"+ref, &w, inputs, workspace.Workspace{Path: t.TempDir()}); err != nil {
+					return "", err
+				}
+				return id, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.e = e
 	}
-	f.e = e
+	f.reopen()
 	t.Cleanup(func() { f.e.Close() })
 	w, issues := workflow.Parse([]byte("name: T\ninputs: [{id: items, default: ''}]\n" + src))
 	if len(issues) > 0 {

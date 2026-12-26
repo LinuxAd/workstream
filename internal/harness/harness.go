@@ -4,6 +4,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -112,20 +113,32 @@ func TakeOver(name, session string) []string {
 const maxRecord = 1024 * 1024
 const maxTextLine = 16 * 1024
 
+// maxHead is how much of the start of a skipped record is kept to identify it.
+const maxHead = 512
+
+const oversizedNotice = "Skipped a line of agent output that was too large to read"
+
+// errOversizedRecord means the final result is missing and was perhaps on a
+// skipped line.
 var errOversizedRecord = fmt.Errorf("structured harness output exceeded %d bytes on one line", maxRecord)
 
 // lineWriter bounds incomplete lines, even when a subprocess never emits a
-// newline. Structured records are never delivered in truncated form.
+// newline. With skipped set, a line over the limit is not delivered in
+// truncated form: skipped gets its first bytes instead.
 type lineWriter struct {
-	line              OutputTail
-	fn                func(string)
-	strict, oversized bool
+	line    OutputTail
+	head    []byte
+	fn      func(string)
+	skipped func(head string)
 }
 
 func (l *lineWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	for len(p) > 0 {
 		part, rest, found := bytes.Cut(p, []byte{'\n'})
+		if l.skipped != nil {
+			l.head = append(l.head, part[:min(len(part), maxHead-len(l.head))]...)
+		}
 		l.line.Add(string(part))
 		if found {
 			l.finishLine()
@@ -136,19 +149,44 @@ func (l *lineWriter) Write(p []byte) (int, error) {
 }
 
 func (l *lineWriter) finishLine() {
-	if l.strict && l.line.Truncated {
-		l.oversized = true
+	if l.skipped != nil && l.line.Truncated {
+		l.skipped(string(l.head))
 	} else {
 		l.fn(strings.TrimRight(l.line.String(), "\r"))
 	}
 	l.line.data = l.line.data[:0]
 	l.line.Truncated = false
+	l.head = l.head[:0]
 }
 
 func (l *lineWriter) flush() {
 	if len(l.line.data) != 0 {
 		l.finishLine()
 	}
+}
+
+// recordKind reads the type of a JSON record, and the role of its message, from
+// the start of the record. Both CLIs write these keys first. Either is empty
+// when it is not where it is expected.
+func recordKind(head string) (kind, role string) {
+	d := json.NewDecoder(strings.NewReader(head))
+	next := func(want json.Token) bool {
+		t, err := d.Token()
+		return err == nil && t == want
+	}
+	str := func() string {
+		t, _ := d.Token()
+		s, _ := t.(string)
+		return s
+	}
+	if !next(json.Delim('{')) || !next("type") {
+		return "", ""
+	}
+	kind = str()
+	if next("message") && next(json.Delim('{')) && next("role") {
+		role = str()
+	}
+	return kind, role
 }
 
 type processKey struct{}
@@ -162,10 +200,12 @@ func WithProcess(ctx context.Context, report func(int)) context.Context {
 // Exec runs a command in its own process group, passing on output by line.
 // When ctx ends, or the command exits, the whole group is stopped.
 func Exec(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string)) error {
-	return execOutput(ctx, dir, env, argv, stdin, stdout, stderr, false)
+	return execOutput(ctx, dir, env, argv, stdin, stdout, stderr, nil)
 }
 
-func execOutput(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr func(string), structured bool) error {
+// execOutput is Exec, but with skipped set stdout holds structured records:
+// they may be up to maxRecord long, and skipped gets the start of any longer one.
+func execOutput(ctx context.Context, dir string, env, argv []string, stdin string, stdout, stderr, skipped func(string)) error {
 	if _, err := exec.LookPath(argv[0]); err != nil {
 		return err
 	}
@@ -179,8 +219,8 @@ func execOutput(ctx context.Context, dir string, env, argv []string, stdin strin
 	cmd.Env = append(cleanEnv(), env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, errw := &lineWriter{fn: stdout, line: OutputTail{Limit: maxTextLine}}, &lineWriter{fn: stderr, line: OutputTail{Limit: maxTextLine}}
-	if structured {
-		out.strict, out.line.Limit = true, maxRecord
+	if skipped != nil {
+		out.skipped, out.line.Limit = skipped, maxRecord
 	}
 	cmd.Stdout, cmd.Stderr = out, errw
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -200,9 +240,6 @@ func execOutput(ctx context.Context, dir string, env, argv []string, stdin strin
 	errw.flush()
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
-	}
-	if out.oversized {
-		return errOversizedRecord
 	}
 	if errors.Is(err, exec.ErrWaitDelay) {
 		return nil // the command succeeded but left a child holding its output open

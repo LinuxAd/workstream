@@ -162,17 +162,17 @@ func (p Pi) runOnce(ctx context.Context, req Request, spent float64, models *[]s
 	defer cancel()
 	s := &piStream{dir: req.Dir, emit: emit, models: *models, budget: req.BudgetUSD, spent: spent, cancel: cancel}
 	defer func() { *models = s.models }()
-	err := execOutput(runCtx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, true)
+	err := execOutput(runCtx, req.Dir, req.Env, append([]string{p.Bin}, p.args(req)...), req.Prompt, s.line, s.stderrLine, s.skippedLine)
 	res, serr := s.result()
 	switch {
 	case ctx.Err() != nil:
 		return res, err
 	case s.over:
 		return res, BudgetError(fmt.Sprintf("Stopped at its spending limit of $%.2f", req.BudgetUSD))
-	case errors.Is(err, errOversizedRecord):
-		return res, err
 	case serr != nil && !errors.Is(serr, errPiNoResult):
 		return res, serr
+	case serr != nil && s.skipped:
+		return res, errOversizedRecord
 	case serr != nil && s.stderr.String() != "":
 		return res, errors.New(strings.TrimSpace(s.stderr.String()))
 	case err != nil:
@@ -246,6 +246,7 @@ type piStream struct {
 	last      *piLine // the last assistant message
 	lastText  string
 	stderr    OutputTail
+	skipped   bool // a line was too large to read
 
 	budget, spent float64 // the limit, if any, and what earlier tries cost
 	over          bool    // stopped at the limit before the final reply
@@ -257,6 +258,21 @@ func (s *piStream) stderrLine(line string) {
 		s.stderr.Limit = maxTextLine
 		s.stderr.Add(line + "\n")
 		s.emit(Event{Kind: KindNotice, Text: line})
+	}
+}
+
+// skippedLine handles a line too large to read, given its start. Usually that
+// is agent_end, which repeats every message of the run, or a tool result, and
+// neither affects the result. An assistant message does: until another one
+// follows there is no final reply, as an earlier one must not stand in for it.
+func (s *piStream) skippedLine(head string) {
+	if !s.skipped {
+		s.skipped = true
+		s.emit(Event{Kind: KindNotice, Text: oversizedNotice})
+	}
+	kind, role := recordKind(head)
+	if kind == "" || kind == "message_end" && (role == "" || role == "assistant") {
+		s.last, s.lastText = nil, ""
 	}
 }
 

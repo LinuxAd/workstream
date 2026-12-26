@@ -10,6 +10,7 @@ import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
 import { type Attempt as AgentAttempt, type Change, compareID, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
+import { type Drafts, saved, saveThen, unsaved, without } from "../lib/drafts";
 import { duration, money, plural, stripAnsi, tilde, tokens } from "../lib/format";
 import { continuationChoice, enforces, harnessLabel, harnessNames, ladderModel, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
@@ -107,14 +108,33 @@ function RunView({ run }: { run: Run }) {
   const live = run.status === "running" || run.status === "waiting";
   const go = (p: Record<string, string>) => setParams(p, { replace: true });
 
-  // Choosing a step pins it, until the run moves on to something new.
+  // Kept here so that edits outlive the document's tab, its step and a new attempt.
+  const [drafts, setDrafts] = useState<Drafts>({});
+  const [saves, setSaves] = useState(0);
+  const editing = Object.keys(drafts).length > 0;
+  const editor: Editor = {
+    drafts,
+    saves,
+    edit: (path, draft) => {
+      // Editing also pins the step.
+      if (draft && !picked && view === "step") go({ step: selected });
+      setDrafts((all) => (draft ? { ...all, [path]: draft } : without(all, path)));
+    },
+    save: async (path, text) => {
+      await put(`/runs/${run.id}/file`, { path, content: text });
+      setDrafts((all) => saved(all, path, text));
+      setSaves((n) => n + 1);
+    },
+  };
+
+  // Choosing a step pins it, until the run moves on to something new. An open editor stays in view.
   const lastFocus = useRef(focus);
   useEffect(() => {
     if (lastFocus.current !== focus) {
       lastFocus.current = focus;
-      if (picked) setParams({}, { replace: true });
+      if (picked && !editing) setParams({}, { replace: true });
     }
-  }, [focus, picked, setParams]);
+  }, [focus, picked, editing, setParams]);
 
   const def = run.workflow.steps.find((s) => s.id === selected)!;
   const state = run.steps[selected];
@@ -212,9 +232,9 @@ function RunView({ run }: { run: Run }) {
               <ChangesView run={run} />
             </div>
           ) : view === "files" ? (
-            <FilesView run={run} />
+            <FilesView run={run} editor={editor} />
           ) : def.type === "handoff" ? (
-            <HandoffView key={def.id} run={run} def={def} state={state} />
+            <HandoffView key={def.id} run={run} def={def} state={state} editor={editor} />
           ) : def.type === "foreach" ? (
             <ForeachView key={def.id} run={run} def={def} state={state} now={now} />
           ) : (
@@ -441,6 +461,7 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
     }
   };
   const agent = def.type === "agent";
+  const each = def.type === "foreach";
   const showForm = () => {
     setHarness(initial.harness);
     setModel(initial.model);
@@ -560,9 +581,14 @@ function StepActions({ run, def, state, attempt: current }: { run: Run; def: Ste
                 Accept as it is
               </ConfirmButton>
             )}
-            <ConfirmButton icon={RotateCcw} tip={agent ? "Run this step from the beginning, with no memory of this attempt. Files stay as they are" : "Run this command again"} confirm="Later steps will run again" onClick={act("rerun", { keep: false })}>
+            <ConfirmButton icon={RotateCcw} tip={agent ? "Run this step from the beginning, with no memory of this attempt. Files stay as they are" : each ? "Start a new run for every item, including those that succeeded" : "Run this command again"} confirm="Later steps will run again" onClick={act("rerun", { keep: false })}>
               {agent ? "Start again" : "Run again"}
             </ConfirmButton>
+            {each && stopped && (
+              <Button kind="primary" icon={StepForward} tip="Keep the runs that succeeded or are still active, and start the others again" onClick={act("rerun", { keep: true })}>
+                Continue
+              </Button>
+            )}
             {agent && (
               <Button kind={stopped ? "primary" : undefined} icon={StepForward} tip={stopped ? "Pick up where the agent stopped, optionally with another harness or model" : "Tell the agent what to do differently. It remembers what it did"} onClick={showForm}>
                 {stopped ? "Continue" : "Ask for changes"}
@@ -597,7 +623,7 @@ function behind(run: Run, def: StepDef): StepDef[] {
   return out;
 }
 
-function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepState }) {
+function HandoffView({ run, def, state, editor }: { run: Run; def: StepDef; state: StepState; editor: Editor }) {
   const { attempt } = useStore();
   const [text, setText] = useDraft(`${run.id}/${def.id}`);
   const [fields, setFields] = useState<Record<string, string>>(state.fields ?? {});
@@ -607,13 +633,16 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
   const version = run.steps[def.id].attempts.length;
   const changes = useLoad(() => get<Change[]>(`/runs/${run.id}/changes`), [run.id, version, run.status]);
 
+  const edited = unsaved(editor.drafts);
+  const [sending, setSending] = useState(false);
+
   const summaries = before.filter((s) => run.steps[s.id].output);
   const diff: [string, ReactNode, string?][] = changes.data?.length ? [["changes", `Changes (${changes.data.length})`, "Every file that differs from when the run started"]] : [];
   // A workflow that shows no files is asking about the changes themselves.
   const diffFirst = def.show?.length === 0;
   const tabs: [string, ReactNode, string?][] = [
     ...(diffFirst ? diff : []),
-    ...files.map((f): [string, ReactNode, string] => [f, f.split("/").at(-1), f]),
+    ...files.map((f): [string, ReactNode, string] => [f, `${f.split("/").at(-1)}${edited.includes(f) ? " (unsaved)" : ""}`, f]),
     ...(summaries.length ? [["summary", "Summary", "What the steps before this one reported"] as [string, ReactNode, string]] : []),
     ...(diffFirst ? [] : diff),
   ];
@@ -631,7 +660,12 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
 
   const target = run.workflow.steps.find((s) => s.id === def.revise);
   const act = (action: "approve" | "revise") => async () => {
-    if (await attempt(() => post(`/runs/${run.id}/steps/${def.id}/${action}`, { text, fields }))) setText("");
+    if (sending) return;
+    setSending(true);
+    // An editor with nothing to save would hold the page on this step.
+    for (const path of Object.keys(editor.drafts)) if (!edited.includes(path)) editor.edit(path, null);
+    if (await attempt(() => saveThen(editor.drafts, editor.save, () => post(`/runs/${run.id}/steps/${def.id}/${action}`, { text, fields })))) setText("");
+    setSending(false);
   };
   const past = pastDecisions(state.attempts);
   const deciding = modelSummary(state.attempts.at(-1) ?? {});
@@ -669,7 +703,7 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
         ) : shown === "changes" ? (
           <Changes changes={changes.data!} />
         ) : (
-          shown && <Document key={shown + version} run={run.id} path={shown} editable={waiting} />
+          shown && <Document key={shown + version} run={run.id} path={shown} editable={waiting} editor={editor} busy={sending} />
         )}
       </div>
 
@@ -684,15 +718,16 @@ function HandoffView({ run, def, state }: { run: Run; def: StepDef; state: StepS
             placeholder={target ? "Comments. Needed to request changes, optional when approving" : "Comments for the next step (optional)"}
             onKeyDown={onSubmit(() => !needed && act("approve")())}
           />
+          {edited.length > 0 && <p className="muted" role="status">Unsaved edits to {edited.join(", ")} will be saved first.</p>}
           <footer>
             <span className="muted">{target ? `Changes go back to “${target.name}”` : ""}</span>
             <span className="spacer" />
             {target && (
-              <Button icon={Undo2} tip={text.trim() ? `Send your comments to “${target.name}”, then ask you again` : "Write what should change first"} disabled={!text.trim()} onClick={act("revise")}>
+              <Button icon={Undo2} tip={text.trim() ? `Send your comments to “${target.name}”, then ask you again` : "Write what should change first"} disabled={sending || !text.trim()} onClick={act("revise")}>
                 Request changes
               </Button>
             )}
-            <Button kind="turn" icon={ArrowRight} disabled={!!needed} tip={needed ? `Answer “${needed.label}” first` : "Accept the work and start the next step (⌘ Enter)"} onClick={act("approve")}>
+            <Button kind="turn" icon={ArrowRight} disabled={sending || !!needed} tip={needed ? `Answer “${needed.label}” first` : "Accept the work and start the next step (⌘ Enter)"} onClick={act("approve")}>
               Approve and continue
             </Button>
           </footer>
@@ -727,49 +762,52 @@ function fill(text: string, run: Run): string {
   });
 }
 
-function Document({ run, path, editable }: { run: string; path: string; editable: boolean }) {
+interface Editor {
+  drafts: Drafts;
+  /** Counts saves, so that an open document shows what was saved. */
+  saves: number;
+  /** Starts or changes a draft. Null discards it. */
+  edit: (path: string, draft: Drafts[string] | null) => void;
+  save: (path: string, text: string) => Promise<void>;
+}
+
+function Document({ run, path, editable, editor, busy }: { run: string; path: string; editable: boolean; editor: Editor; busy?: boolean }) {
   const { attempt } = useStore();
-  const { data, error, setData } = useLoad(() => get<{ content: string; binary?: boolean }>(filePath(run, path)), [run, path]);
-  const [draft, setDraft] = useState<string | null>(null);
-  if (error) return <Failure>{path} could not be read: {error}</Failure>;
-  if (!data) return null;
+  const { data, error } = useLoad(() => get<{ content: string; binary?: boolean }>(filePath(run, path)), [run, path, editor.saves]);
+  const draft = editor.drafts[path];
+  if (error && !draft) return <Failure>{path} could not be read: {error}</Failure>;
+  if (!data && !draft) return null;
   const markdown = /\.(md|markdown)$/i.test(path);
-  const save = async () => {
-    if (await attempt(() => put(`/runs/${run}/file`, { path, content: draft }), "Saved")) {
-      setData({ content: draft! });
-      setDraft(null);
-    }
-  };
   return (
     <div className="document">
       <header>
         <code>{path}</code>
         <span className="spacer" />
-        {draft !== null ? (
+        {draft ? (
           <>
-            <Button tip="Close without keeping your edits" onClick={() => setDraft(null)}>Discard</Button>
-            <Button kind="primary" tip="Write your edits to the file. Later steps see them" onClick={save}>
+            <Button tip="Close without keeping your edits" disabled={busy} onClick={() => editor.edit(path, null)}>Discard</Button>
+            <Button kind="primary" tip="Write your edits to the file. Later steps see them" disabled={busy} onClick={() => attempt(() => editor.save(path, draft.text), "Saved")}>
               Save
             </Button>
           </>
         ) : (
-          editable && !data.binary && (
-            <Button kind="quiet" icon={Pencil} tip="Change this file yourself" onClick={() => setDraft(data.content)}>
+          editable && !data!.binary && (
+            <Button kind="quiet" icon={Pencil} tip="Change this file yourself" onClick={() => editor.edit(path, { from: data!.content, text: data!.content })}>
               Edit
             </Button>
           )
         )}
       </header>
-      {draft !== null ? (
-        <textarea className="editor" autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={`Edit ${path}`} spellCheck={markdown} />
-      ) : data.binary ? (
+      {draft ? (
+        <textarea className="editor" autoFocus readOnly={busy} value={draft.text} onChange={(e) => editor.edit(path, { ...draft, text: e.target.value })} aria-label={`Edit ${path}`} spellCheck={markdown} />
+      ) : data!.binary ? (
         <p className="muted pad">This file is not text.</p>
       ) : markdown ? (
         <div className="paper">
-          <Markdown>{data.content}</Markdown>
+          <Markdown>{data!.content}</Markdown>
         </div>
       ) : (
-        <pre className="source-text">{data.content}</pre>
+        <pre className="source-text">{data!.content}</pre>
       )}
     </div>
   );
@@ -797,7 +835,7 @@ function ChangesView({ run }: { run: Run }) {
   );
 }
 
-function FilesView({ run }: { run: Run }) {
+function FilesView({ run, editor }: { run: Run; editor: Editor }) {
   const { data, error } = useLoad(() => get<{ path: string; size: number }[]>(`/runs/${run.id}/files`), [run]);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
@@ -805,7 +843,8 @@ function FilesView({ run }: { run: Run }) {
   if (!data) return null;
   if (!data.length) return <Empty title="The workspace is empty">Files appear here as agents create them.</Empty>;
   const found = data.filter((f) => f.path.toLowerCase().includes(query.toLowerCase()));
-  const path = open ?? data.find((f) => /^readme\.md$/i.test(f.path))?.path ?? data[0].path;
+  const edited = unsaved(editor.drafts);
+  const path = open ?? data.find((f) => editor.drafts[f.path])?.path ?? data.find((f) => /^readme\.md$/i.test(f.path))?.path ?? data[0].path;
   return (
     <div className="files">
       <div className="file-list">
@@ -814,7 +853,7 @@ function FilesView({ run }: { run: Run }) {
           {found.slice(0, 500).map((f) => (
             <li key={f.path}>
               <button aria-pressed={f.path === path} onClick={() => setOpen(f.path)} title={f.path}>
-                <FilePen size={13} /> {f.path}
+                <FilePen size={13} /> {f.path}{edited.includes(f.path) && " (unsaved)"}
               </button>
             </li>
           ))}
@@ -822,7 +861,7 @@ function FilesView({ run }: { run: Run }) {
         </ul>
       </div>
       <div className="scroll pad">
-        <Document key={path} run={run.id} path={path} editable />
+        <Document key={path} run={run.id} path={path} editable editor={editor} />
       </div>
     </div>
   );

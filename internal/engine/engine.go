@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -295,6 +296,11 @@ func (e *Engine) start(parentID, parentStep, id, title, workflowID string, w *wo
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closed {
+		// None of its steps would start, and a run with nothing left to do
+		// counts as succeeded.
+		return errInterrupted
+	}
 	if parentID != "" {
 		if parent := e.runs[parentID]; parent != nil {
 			yolo = parent.Yolo
@@ -423,6 +429,7 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 	}
 
 	var job func(ctx context.Context, emit func(harness.Event)) (harness.Result, error)
+	var children []ChildRun
 	var err error
 	switch def.Type {
 	case workflow.TypeShell:
@@ -430,12 +437,12 @@ func (e *Engine) launch(r *Run, def *workflow.Step, s *Step) {
 		job = e.shellJob(r, def)
 	case workflow.TypeForeach:
 		a.Prompt = fmt.Sprintf("workflow: %s\nitems: %s", def.Workflow, def.Items)
-		job = e.foreachJob(r, def, s)
+		job, children, err = e.foreachJob(r, def, s, next)
 	default:
 		job, err = e.agentJob(r, def, s, next, &a)
 	}
 
-	s.Status, s.Error, s.Question, s.Output, s.Fields, s.Children = Running, "", "", "", nil, nil
+	s.Status, s.Error, s.Question, s.Output, s.Fields, s.Children = Running, "", "", "", nil, children
 	s.Attempts = append(s.Attempts, a)
 	if err != nil {
 		finish(s, Failed, err.Error())
@@ -581,12 +588,37 @@ func (e *Engine) nestingDepth(runID string) int {
 	return depth
 }
 
-func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Context, func(harness.Event)) (harness.Result, error) {
+// foreachJob also returns the attempt's child records, for launch to put on the
+// step. Only the attempt's own goroutine changes them, so when a reset drops
+// them or a newer attempt brings its own, a job that is still winding down
+// writes to the old records and never to the step's.
+//
+// Resuming keeps the children that succeeded or are still active. Caller holds
+// e.mu.
+func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step, next *FollowUp) (func(context.Context, func(harness.Event)) (harness.Result, error), []ChildRun, error) {
+	if e.opt.StartChild == nil {
+		return nil, nil, errors.New("Triggering workflows is not configured")
+	}
+	if e.nestingDepth(r.ID) >= maxNestingDepth {
+		return nil, nil, fmt.Errorf("Too many nested workflow runs (limit is %d)", maxNestingDepth)
+	}
 	vals := r.values()
 	rawItems := vals.Render(def.Items)
 	items := workflow.ParseItems(rawItems)
-	// Caller holds e.mu.
-	depth := e.nestingDepth(r.ID)
+	children := make([]ChildRun, len(items))
+	for i, item := range items {
+		children[i] = ChildRun{Index: i + 1, Item: item, Status: Pending}
+		if next == nil || next.Reason != ReasonResume || i >= len(s.Children) || s.Children[i].Item != item {
+			continue
+		}
+		// The record can be out of date, as a child carries on by itself while
+		// its parent is stopped.
+		if c := e.runs[s.Children[i].RunID]; c != nil && (c.Status == Succeeded || c.Status == Running || c.Status == Waiting) {
+			children[i].RunID, children[i].Title, children[i].Status = c.ID, s.Children[i].Title, c.Status
+		}
+	}
+	// Whatever was not picked up again is about to be replaced.
+	e.cancelChildren(r.ID, def.ID, children)
 	parentCopy := Run{
 		ID:          r.ID,
 		Title:       r.Title,
@@ -599,73 +631,72 @@ func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Co
 	}
 
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
-		if e.opt.StartChild == nil {
-			return harness.Result{}, errors.New("Triggering workflows is not configured")
-		}
-		if depth >= maxNestingDepth {
-			return harness.Result{}, fmt.Errorf("Too many nested workflow runs (limit is %d)", maxNestingDepth)
-		}
 		if len(items) == 0 {
 			emit(harness.Event{Kind: harness.KindNotice, Text: "No items found — nothing to trigger."})
 			return harness.Result{Output: "No items to run."}, nil
 		}
 
-		children := make([]ChildRun, len(items))
-		for i, item := range items {
-			children[i] = ChildRun{Index: i + 1, Item: item, Status: Pending}
-		}
+		// A restart must leave the children and their records as they are, so
+		// that resuming can pick them up again.
+		interrupted := func() bool { return context.Cause(ctx) == errInterrupted }
 		updateStep := func(fn func([]ChildRun)) {
 			e.mu.Lock()
-			fn(s.Children)
+			fn(children)
 			e.save(r)
 			sum := e.summary(r)
 			e.mu.Unlock()
 			e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 		}
-		e.mu.Lock()
-		s.Children = children
-		e.save(r)
-		sum := e.summary(r)
-		e.mu.Unlock()
-		e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
 
 		runOne := func(i int, item string) {
-			if ctx.Err() != nil {
-				updateStep(func(cs []ChildRun) { cs[i].Status = Cancelled })
-				return
-			}
-			iv := vals
-			iv.Item = item
-			iv.Index = strconv.Itoa(i + 1)
-			title := ""
-			if def.Title != "" {
-				title = strings.TrimSpace(iv.Render(def.Title))
-			}
-			inputs := map[string]string{}
-			for k, tmpl := range def.With {
-				inputs[k] = iv.Render(tmpl)
-			}
-			emit(harness.Event{Kind: harness.KindNotice, Text: fmt.Sprintf("Starting %d/%d: %s", i+1, len(items), item)})
-			childID, err := e.opt.StartChild(parentCopy, def.ID, def.Workflow, title, inputs)
-			if err != nil {
+			childID := children[i].RunID
+			if childID != "" {
+				emit(harness.Event{Kind: harness.KindNotice, Text: fmt.Sprintf("Picking up %d/%d again: %s", i+1, len(items), item)})
+			} else {
+				if ctx.Err() != nil {
+					if !interrupted() {
+						updateStep(func(cs []ChildRun) { cs[i].Status = Cancelled })
+					}
+					return
+				}
+				iv := vals
+				iv.Item = item
+				iv.Index = strconv.Itoa(i + 1)
+				title := ""
+				if def.Title != "" {
+					title = strings.TrimSpace(iv.Render(def.Title))
+				}
+				inputs := map[string]string{}
+				for k, tmpl := range def.With {
+					inputs[k] = iv.Render(tmpl)
+				}
+				emit(harness.Event{Kind: harness.KindNotice, Text: fmt.Sprintf("Starting %d/%d: %s", i+1, len(items), item)})
+				id, err := e.opt.StartChild(parentCopy, def.ID, def.Workflow, title, inputs)
+				if err != nil {
+					updateStep(func(cs []ChildRun) {
+						cs[i].Status = Failed
+						cs[i].Error = err.Error()
+					})
+					emit(harness.Event{Kind: harness.KindError, Text: fmt.Sprintf("Could not start %q: %s", item, err)})
+					return
+				}
 				updateStep(func(cs []ChildRun) {
-					cs[i].Status = Failed
-					cs[i].Error = err.Error()
+					cs[i].RunID = id
+					cs[i].Title = title
+					cs[i].Status = Running
 				})
-				emit(harness.Event{Kind: harness.KindError, Text: fmt.Sprintf("Could not start %q: %s", item, err)})
-				return
+				childID = id
 			}
-			updateStep(func(cs []ChildRun) {
-				cs[i].RunID = childID
-				cs[i].Title = title
-				cs[i].Status = Running
-			})
 			st, errMsg, waitErr := e.waitChild(ctx, childID, func(st Status) {
 				updateStep(func(cs []ChildRun) {
 					cs[i].Status = st
 				})
 			})
 			if waitErr != nil {
+				if interrupted() {
+					return
+				}
+				// Usually cancelled already, unless it was only just started.
 				_ = e.Cancel(childID)
 				updateStep(func(cs []ChildRun) {
 					cs[i].Status = Cancelled
@@ -703,7 +734,7 @@ func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Co
 		}
 
 		e.mu.Lock()
-		snap := append([]ChildRun(nil), s.Children...)
+		snap := append([]ChildRun(nil), children...)
 		e.mu.Unlock()
 
 		var out strings.Builder
@@ -735,7 +766,7 @@ func (e *Engine) foreachJob(r *Run, def *workflow.Step, s *Step) func(context.Co
 			return res, fmt.Errorf("%d of %d triggered runs were cancelled", cancelled, len(snap))
 		}
 		return res, nil
-	}
+	}, children, nil
 }
 
 func (e *Engine) waitChild(ctx context.Context, childID string, onStatus func(Status)) (Status, string, error) {
@@ -1172,15 +1203,21 @@ func upperFirst(s string) string {
 
 // sendBack reopens a step with a follow-up, and resets everything after it.
 func (e *Engine) sendBack(r *Run, id string, next FollowUp) {
-	e.reset(r, id)
+	e.reset(r, id, false)
 	r.Steps[id].Next = &next
 }
 
-func (e *Engine) reset(r *Run, id string) {
+// reset reopens a step and everything after it. With keepChildren, the runs that
+// a for-each step id started are left for its next attempt to pick up.
+func (e *Engine) reset(r *Run, id string, keepChildren bool) {
 	for _, d := range append([]string{id}, r.Workflow.Descendants(id)...) {
 		s := r.Steps[d]
 		e.stop(r, d, errors.New("Stopped because an earlier step was reopened"))
-		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Children, s.Next, s.DecidedBy = Pending, "", "", "", nil, nil, nil, ""
+		s.Status, s.Output, s.Error, s.Question, s.Fields, s.Next, s.DecidedBy = Pending, "", "", "", nil, nil, ""
+		if d != id || !keepChildren {
+			e.cancelChildren(r.ID, d, nil)
+			s.Children = nil
+		}
 	}
 }
 
@@ -1280,7 +1317,8 @@ type ContinueOptions struct {
 }
 
 // Rerun reopens a step that has finished. With keep set the agent continues its
-// session, guided by message; otherwise the step starts again from scratch.
+// session, guided by message, and a for-each that did not succeed keeps the child
+// runs that did or are still active; otherwise the step starts again from scratch.
 func (e *Engine) Rerun(runID, stepID string, keep bool, message string) error {
 	return e.rerun(runID, stepID, keep, message, nil)
 }
@@ -1334,9 +1372,13 @@ func (e *Engine) rerun(runID, stepID string, keep bool, message string, opt *Con
 		interrupted := s.Status != Succeeded
 		last := s.current()
 		unstarted := last != nil && strings.HasPrefix(last.Error, capReached)
-		e.reset(r, stepID)
+		resumeEach := keep && interrupted && def.Type == workflow.TypeForeach
+		e.reset(r, stepID, resumeEach)
 		if !keep {
 			s.Rung = 0
+		}
+		if resumeEach {
+			s.Next = &FollowUp{Reason: ReasonResume, Message: message}
 		}
 		if keep && def.Type == workflow.TypeAgent {
 			s.Next = &FollowUp{Reason: ReasonFeedback, Message: message}
@@ -1388,6 +1430,30 @@ func (e *Engine) Cancel(runID string) error {
 	if r.Status != Running && r.Status != Waiting {
 		return errors.New("This run has already finished")
 	}
+	e.cancelRun(r)
+	return nil
+}
+
+// cancelChildren cancels the active runs a for-each step started, except those
+// in keep. After a restart no job is waiting for them, so this cannot be left
+// to the step's job. Caller holds e.mu.
+func (e *Engine) cancelChildren(runID, step string, keep []ChildRun) {
+	for _, c := range e.runs {
+		if c.ParentRunID == runID && c.ParentStep == step && !slices.ContainsFunc(keep, func(k ChildRun) bool { return k.RunID == c.ID }) {
+			e.cancelRun(c)
+		}
+	}
+}
+
+// cancelRun cancels a run, if it is active, and its descendants. A restart can
+// leave them active under a run that has failed. Caller holds e.mu.
+func (e *Engine) cancelRun(r *Run) {
+	for id := range r.Steps {
+		e.cancelChildren(r.ID, id, nil)
+	}
+	if r.Status != Running && r.Status != Waiting {
+		return
+	}
 	was := r.Status
 	for id, s := range r.Steps {
 		e.stop(r, id, errCancelled)
@@ -1396,7 +1462,6 @@ func (e *Engine) Cancel(runID string) error {
 		}
 	}
 	e.changed(r, was)
-	return nil
 }
 
 // Delete removes a finished run's record and its worktree, including uncommitted

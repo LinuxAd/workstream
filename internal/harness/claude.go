@@ -112,6 +112,7 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 	var final *claudeLine
 	var models []string
 	var limit string
+	var skipped bool
 	stderr := OutputTail{Limit: maxTextLine}
 
 	err := execOutput(ctx, req.Dir, req.Env, append([]string{c.Bin}, c.args(req)...), req.Prompt,
@@ -162,7 +163,17 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 			if strings.TrimSpace(line) != "" {
 				stderr.Add(line + "\n")
 			}
-		}, true)
+		},
+		func(head string) {
+			if !skipped {
+				skipped = true
+				emit(Event{Kind: KindNotice, Text: oversizedNotice})
+			}
+			// An earlier result must not stand in for one that was skipped.
+			if kind, _ := recordKind(head); kind == "" || kind == "result" {
+				final = nil
+			}
+		})
 
 	if final != nil {
 		res.Output = strings.TrimSpace(final.Result)
@@ -181,8 +192,6 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 	switch {
 	case ctx.Err() != nil:
 		return res, err
-	case errors.Is(err, errOversizedRecord):
-		return res, err
 	case usageLimit(res.Output):
 		// Claude can exit 0 with is_error:false and a limit notice as its result.
 		// Keep the notice as the error, not as output that would hide prior activity on Continue.
@@ -195,6 +204,8 @@ func (c Claude) Run(ctx context.Context, req Request, emit func(Event)) (Result,
 		return res, errors.New(failure(final))
 	case limit != "":
 		return res, errors.New(limit)
+	case final == nil && skipped:
+		return res, errOversizedRecord
 	case final == nil && stderr.String() != "":
 		return res, errors.New(strings.TrimSpace(stderr.String()))
 	case err != nil:
