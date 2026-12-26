@@ -126,20 +126,21 @@ type Attempt struct {
 	Model   string   `json:"model,omitempty"`  // as requested
 	Models  []string `json:"models,omitempty"` // those that answered, as the harness reports them
 	// Rung (from 1) of Rungs, for attempts made on the model ladder.
-	Rung       int        `json:"rung,omitempty"`
-	Rungs      int        `json:"rungs,omitempty"`
-	Message    string     `json:"message,omitempty"`
-	Prompt     string     `json:"prompt,omitempty"`
-	Status     Status     `json:"status"`
-	Output     string     `json:"output,omitempty"`
-	Error      string     `json:"error,omitempty"`
-	Judged     bool       `json:"judged,omitempty"` // failed only because its verdict was fail
-	SessionID  string     `json:"session_id,omitempty"`
-	CostUSD    float64    `json:"cost_usd,omitempty"`
-	Turns      int        `json:"turns,omitempty"`
-	Denials    []string   `json:"denials,omitempty"`
-	StartedAt  time.Time  `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Rung       int              `json:"rung,omitempty"`
+	Rungs      int              `json:"rungs,omitempty"`
+	Message    string           `json:"message,omitempty"`
+	Prompt     string           `json:"prompt,omitempty"`
+	Context    *ContextManifest `json:"context,omitempty"`
+	Status     Status           `json:"status"`
+	Output     string           `json:"output,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	Judged     bool             `json:"judged,omitempty"` // failed only because its verdict was fail
+	SessionID  string           `json:"session_id,omitempty"`
+	CostUSD    float64          `json:"cost_usd,omitempty"`
+	Turns      int              `json:"turns,omitempty"`
+	Denials    []string         `json:"denials,omitempty"`
+	StartedAt  time.Time        `json:"started_at"`
+	FinishedAt *time.Time       `json:"finished_at,omitempty"`
 	harness.Usage
 	// Session is the session's running total when the attempt ended.
 	Session *harness.Spend `json:"session_spend,omitempty"`

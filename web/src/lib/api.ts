@@ -33,6 +33,9 @@ export interface AgentSettings {
   budget_usd?: number;
   integrations?: boolean;
   handover?: "auto" | "none";
+  /** Most estimated tokens a step may start with. */
+  context_budget?: number;
+  budget_action?: "warn" | "fail";
 }
 
 export interface StepDef extends AgentSettings {
@@ -104,6 +107,30 @@ export interface SourceStatus {
   workflows: number;
 }
 
+/** One part of what an attempt was sent. Tokens are estimates. */
+export interface ContextSource {
+  kind: string;
+  label: string;
+  bytes: number;
+  tokens: number;
+}
+
+/** What an attempt was sent, and the files its agent went on to read. */
+export interface ContextManifest {
+  sources: ContextSource[];
+  total_bytes: number;
+  total_tokens: number;
+  /** Leaves out what it was told about earlier attempts. The budget limits this. */
+  counted_tokens: number;
+  budget_tokens?: number;
+  over_budget?: boolean;
+  declared_read?: string[];
+  do_not_load?: string[];
+  actual_read?: string[];
+  out_of_scope?: string[];
+  forbidden_hit?: string[];
+}
+
 export interface Attempt {
   reason: string;
   harness?: string;
@@ -114,6 +141,7 @@ export interface Attempt {
   rungs?: number;
   message?: string;
   prompt?: string;
+  context?: ContextManifest;
   status: Status;
   output?: string;
   error?: string;

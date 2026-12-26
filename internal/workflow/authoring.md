@@ -116,6 +116,8 @@ If the repo has a committed, executable `.worktree-setup` script at its root, a 
 | `context` | Overrides top-level `context` for this step (`[]` sends none). May mix factory paths (full or `~/`) and workspace-relative files |
 | `do_not_load` | List of paths the prompt explicitly tells the agent not to load or read |
 | `handover` | `auto` (default) or `none` (also allowed in `defaults`). `none` suppresses automatic `<handover>` blocks while keeping explicit `{{steps.<id>.output}}` templates |
+| `context_budget` | Most estimated tokens (four bytes each) a step may start with, such as `8000` (also allowed in `defaults`). Counts Workstream's instructions, context files, handover, and the prompt or contract, not files the agent opens itself |
+| `budget_action` | Over the budget, `warn` (default) adds a notice and `fail` stops the step before the agent runs (also allowed in `defaults`) |
 
 Each agent automatically receives the final message of the steps it directly follows, so prompts do not need to repeat it. Agents already know they are unattended, and that they may stop and ask a question if they are truly blocked.
 

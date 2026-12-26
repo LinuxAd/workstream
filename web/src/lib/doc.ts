@@ -10,7 +10,7 @@ const print = (doc: Document) => doc.toString({ lineWidth: 0 });
 type Shape = "text" | "number" | "flag" | "texts" | [Shape] | { [key: string]: Shape };
 
 // What the parser in internal/workflow/workflow.go accepts for each setting.
-const settings: Shape = { harness: "text", model: "text", effort: "text", permissions: "text", timeout_minutes: "number", budget_usd: "number", integrations: "flag", handover: "text" };
+const settings: Shape = { harness: "text", model: "text", effort: "text", permissions: "text", timeout_minutes: "number", budget_usd: "number", integrations: "flag", handover: "text", context_budget: "number", budget_action: "text" };
 const field: Shape = { id: "text", label: "text", help: "text", type: "text", options: ["text"], default: "text", placeholder: "text", required: "flag" };
 const step: Shape = {
   ...settings,

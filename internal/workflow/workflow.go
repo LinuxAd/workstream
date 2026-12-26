@@ -72,6 +72,12 @@ type AgentSettings struct {
 	// Handover controls automatic handover injection from preceding steps:
 	// "auto" (default) or "none".
 	Handover string `yaml:"handover,omitempty" json:"handover,omitempty"`
+	// ContextBudget is the target ceiling in estimated tokens for starting
+	// context. Zero means unset.
+	ContextBudget int `yaml:"context_budget,omitempty" json:"context_budget,omitempty"`
+	// BudgetAction controls what happens when starting context exceeds
+	// ContextBudget: "warn" (default when ContextBudget > 0) or "fail".
+	BudgetAction string `yaml:"budget_action,omitempty" json:"budget_action,omitempty"`
 }
 
 type Step struct {
@@ -271,6 +277,15 @@ func (w *Workflow) Settings(s *Step) AgentSettings {
 	if a.Handover == "" {
 		a.Handover = "auto"
 	}
+	if a.ContextBudget == 0 {
+		a.ContextBudget = d.ContextBudget
+	}
+	if a.BudgetAction == "" {
+		a.BudgetAction = d.BudgetAction
+	}
+	if a.ContextBudget > 0 && a.BudgetAction == "" {
+		a.BudgetAction = "warn"
+	}
 	return a
 }
 
@@ -306,12 +321,13 @@ func (w *Workflow) Descendants(id string) []string {
 }
 
 var (
-	idPattern   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-	fieldTypes  = []string{"string", "text", "select", "boolean", "number"}
-	permissions = []string{"", "read", "edit", "auto", "full"}
-	efforts     = []string{"", "low", "medium", "high", "xhigh", "max"}
-	handovers   = []string{"", "auto", "none"}
-	categories  = []string{"wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"}
+	idPattern     = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	fieldTypes    = []string{"string", "text", "select", "boolean", "number"}
+	permissions   = []string{"", "read", "edit", "auto", "full"}
+	efforts       = []string{"", "low", "medium", "high", "xhigh", "max"}
+	handovers     = []string{"", "auto", "none"}
+	budgetActions = []string{"", "warn", "fail"}
+	categories    = []string{"wellness", "gaming", "programming", "work", "life advice", "brainstorming", "problem solving"}
 )
 
 func oneOf(v string, options []string) bool {
@@ -589,6 +605,12 @@ func settingIssues(a AgentSettings) []string {
 	}
 	if !oneOf(a.Handover, handovers) {
 		out = append(out, fmt.Sprintf("handover must be auto or none, not %q", a.Handover))
+	}
+	if !oneOf(a.BudgetAction, budgetActions) {
+		out = append(out, fmt.Sprintf("budget_action must be warn or fail, not %q", a.BudgetAction))
+	}
+	if a.ContextBudget < 0 {
+		out = append(out, "context_budget cannot be negative")
 	}
 	if a.TimeoutMinutes < 0 || a.BudgetUSD < 0 {
 		out = append(out, "timeout_minutes and budget_usd cannot be negative")

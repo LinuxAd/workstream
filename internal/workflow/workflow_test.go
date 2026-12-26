@@ -355,3 +355,47 @@ func TestScaffoldContractAndCheckFileValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestContextBudgetAndActionValidation(t *testing.T) {
+	cases := map[string]struct {
+		defaults, step string
+		wantBudget     int
+		wantAction     string
+	}{
+		"unset":          {"{}", "", 0, ""},
+		"defaults warn":  {"{context_budget: 8000}", "", 8000, "warn"},
+		"defaults fail":  {"{context_budget: 4000, budget_action: fail}", "", 4000, "fail"},
+		"step overrides": {"{context_budget: 8000, budget_action: fail}", ", context_budget: 2000, budget_action: warn", 2000, "warn"},
+		"inherit action": {"{context_budget: 8000, budget_action: fail}", ", context_budget: 3000", 3000, "fail"},
+	}
+	for name, c := range cases {
+		w, issues := Parse([]byte("name: X\ndefaults: " + c.defaults + "\nsteps: [{id: a, type: agent, prompt: x" + c.step + "}]"))
+		if len(issues) > 0 {
+			t.Fatalf("%s: %v", name, issues)
+		}
+		got := w.Settings(w.Step("a"))
+		if got.ContextBudget != c.wantBudget || got.BudgetAction != c.wantAction {
+			t.Errorf("%s: got (%d, %q), want (%d, %q)", name, got.ContextBudget, got.BudgetAction, c.wantBudget, c.wantAction)
+		}
+	}
+
+	invalid := map[string]struct {
+		src, want string
+	}{
+		"negative default budget": {"name: X\ndefaults: {context_budget: -1}\nsteps: [{id: a, type: agent, prompt: x}]", "context_budget cannot be negative"},
+		"negative step budget":    {"name: X\nsteps: [{id: a, type: agent, prompt: x, context_budget: -10}]", "context_budget cannot be negative"},
+		"bad default action":      {"name: X\ndefaults: {budget_action: block}\nsteps: [{id: a, type: agent, prompt: x}]", "budget_action must be warn or fail"},
+		"bad step action":         {"name: X\nsteps: [{id: a, type: agent, prompt: x, budget_action: stop}]", "budget_action must be warn or fail"},
+	}
+	for name, tc := range invalid {
+		t.Run(name, func(t *testing.T) {
+			_, issues := Parse([]byte(tc.src))
+			for _, iss := range issues {
+				if strings.Contains(iss.String(), tc.want) {
+					return
+				}
+			}
+			t.Errorf("want issue containing %q, got %v", tc.want, issues)
+		})
+	}
+}

@@ -942,21 +942,25 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errPreflight, err)
 	}
-	ctxPrompt := formatContextPrompt(def, ctxEntries)
-	start := r.startPromptWithContract(def, contractText, doNotLoad)
+	ctxPrompt, ctxSources := buildContextPrompt(def, ctxEntries)
+	start, startSources := r.buildStartPrompt(def, contractText, doNotLoad)
 	// What to send when the step has no conversation to carry on.
-	fresh := start
+	fresh, freshSources := ctxPrompt, ctxSources
 	if def.Session != "" {
-		fresh = "Earlier in this task you reported:\n\n" + r.Steps[def.Session].Output + "\n\n" + start
+		earlier := "Earlier in this task you reported:\n\n" + r.Steps[def.Session].Output + "\n\n"
+		fresh += earlier
+		freshSources = append(freshSources, makeContextSource("handover", def.Session, earlier))
 	}
-	fresh = ctxPrompt + fresh
+	fresh += start
+	freshSources = append(freshSources, startSources...)
+	var sources []ContextSource // of req.Prompt, bar what the attempt is told about earlier ones
 	switch {
 	case next == nil:
-		req.Prompt = fresh
+		req.Prompt, sources = fresh, freshSources
 		if def.Session != "" {
 			fromDef, from := r.Workflow.Step(def.Session), r.Steps[def.Session]
 			if session := r.sessionFor(fromDef, from, settings.Harness, a.Rung); h.Resumes() && session != "" {
-				req.SessionID, req.Fork, req.Prompt = session, true, start
+				req.SessionID, req.Fork, req.Prompt, sources = session, true, start, startSources
 			}
 		}
 	default:
@@ -969,6 +973,7 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			if next.Reason == ReasonResume {
 				// The session may have ended before its first prompt was saved.
 				req.Prompt += "\n\nFor reference, this was your task:\n\n" + ctxPrompt + start
+				sources = slices.Concat(ctxSources, startSources)
 			}
 			if def.CheckFile != "" {
 				req.Prompt += fmt.Sprintf("\n\nWrite your check verdict to %s again when you finish, even if it has not changed.", def.CheckFile)
@@ -978,21 +983,33 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			if lastOutput(s) == "" {
 				activity = e.activityTail(r.ID, def.ID, len(s.Attempts)-1)
 			}
-			req.Prompt = handoverPrompt(fresh, *next, lastOutput(s), activity)
+			req.Prompt, sources = handoverPrompt(fresh, *next, lastOutput(s), activity), freshSources
 		}
 	}
 	a.Prompt = req.Prompt
+	a.Context = attemptManifest(req.System, req.Prompt, sources, settings.ContextBudget, declaredReads(def, parsedContract), doNotLoad)
+	if a.Context.OverBudget && settings.BudgetAction == "fail" {
+		err := fmt.Errorf("%w: %s", errPreflight, formatBudgetSummary(a.Context))
+		return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
+			emit(harness.Event{Kind: harness.KindError, Text: err.Error()})
+			return harness.Result{}, err
+		}, nil
+	}
+	manifest := *a.Context
 	n := len(s.Attempts) // the index this attempt is about to take
 
-	var overdue []string
+	var notices []string
+	if manifest.OverBudget {
+		notices = append(notices, upperFirst(formatBudgetSummary(&manifest)))
+	}
 	for _, c := range ctxEntries {
 		if c.Overdue != "" {
-			overdue = append(overdue, fmt.Sprintf("Context file %s was due for review on %s", c.Path, c.Overdue))
+			notices = append(notices, fmt.Sprintf("Context file %s was due for review on %s", c.Path, c.Overdue))
 		}
 	}
 
 	return func(ctx context.Context, emit func(harness.Event)) (harness.Result, error) {
-		for _, text := range overdue {
+		for _, text := range notices {
 			emit(harness.Event{Kind: harness.KindNotice, Text: text})
 		}
 		var err error
@@ -1005,7 +1022,11 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			e.mu.Unlock()
 		}
 		before := stamps(r.Workspace, append([]string{def.CheckFile}, def.Produces...))
+		var tools []harness.Event
 		res, err := h.Run(ctx, req, func(ev harness.Event) {
+			if ev.Kind == harness.KindTool {
+				tools = append(tools, ev)
+			}
 			if ev.Kind == harness.KindSession {
 				e.mu.Lock()
 				defer e.mu.Unlock()
@@ -1021,6 +1042,14 @@ func (e *Engine) agentJob(r *Run, def *workflow.Step, s *Step, next *FollowUp, a
 			}
 			emit(ev)
 		})
+		if reads := extractActualReads(tools, r.Workspace.Path); len(reads) > 0 {
+			read := manifest
+			read.ActualRead = reads
+			computeDrift(&read)
+			e.mu.Lock()
+			s.Attempts[n].Context = &read
+			e.mu.Unlock()
+		}
 		if err != nil || question(res.Output) != "" {
 			return res, err
 		}

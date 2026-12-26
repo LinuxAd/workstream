@@ -9,7 +9,7 @@ import { Markdown } from "../components/Markdown";
 import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
 import { tip } from "../components/Tips";
-import { type Attempt as AgentAttempt, type Change, compareID, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
+import { type Attempt as AgentAttempt, type Change, compareID, type ContextManifest, del, filePath, get, improveID, post, put, type Run, type Settings, type StepDef, type StepState } from "../lib/api";
 import { type Drafts, saved, saveThen, unsaved, without } from "../lib/drafts";
 import { duration, money, plural, stripAnsi, tilde, tokens } from "../lib/format";
 import { continuationChoice, enforces, harnessLabel, harnessNames, ladderModel, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
@@ -342,7 +342,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
   const attempt = state.attempts[index];
   const latest = index === count - 1;
   const running = attempt?.status === "running";
-  const [tab, setTab] = useState<"result" | "activity" | "prompt" | null>(null);
+  const [tab, setTab] = useState<"result" | "activity" | "context" | "prompt" | null>(null);
   useEffect(() => setPinned(null), [count]);
 
   if (!attempt) {
@@ -365,7 +365,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
 
   const agent = def.type === "agent";
   const used = tokens(attempt);
-  const shown = tab ?? (running || !agent || !attempt.output ? "activity" : "result");
+  const shown = tab && (tab !== "context" || attempt.context) ? tab : (running || !agent || !attempt.output ? "activity" : "result");
   const models = modelSummary(attempt);
   return (
     <div className="work">
@@ -398,7 +398,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
           label="Step details"
           value={shown}
           onChange={setTab}
-          tabs={[...(agent && attempt.output ? [["result", "Result", "The agent's final message, which is passed to the next step"] as ["result", string, string]] : []), ["activity", agent ? "Activity" : "Output", agent ? "What the agent said and did, as it happens" : "What the command printed"], ["prompt", agent ? "Prompt" : "Command", agent ? "Exactly what the agent was asked, with earlier work filled in" : "The command that was run"]]}
+          tabs={[...(agent && attempt.output ? [["result", "Result", "The agent's final message, which is passed to the next step"] as ["result", string, string]] : []), ["activity", agent ? "Activity" : "Output", agent ? "What the agent said and did, as it happens" : "What the command printed"], ...(attempt.context ? [["context", "Context", "What went into the prompt, and the files the agent read"] as ["context", string, string]] : []), ["prompt", agent ? "Prompt" : "Command", agent ? "Exactly what the agent was asked, with earlier work filled in" : "The command that was run"]]}
         />
       </div>
 
@@ -409,6 +409,7 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
         </div>
       )}
       {shown === "activity" && <Log key={index} run={run} def={def} index={index} running={running} started={attempt.started_at} now={now} session={!!attempt.session_id} harness={attempt.harness} />}
+      {shown === "context" && attempt.context && <ContextPanel context={attempt.context} />}
       {shown === "prompt" && (
         <div className="scroll pad">
           <pre className="source-text">{attempt.prompt}</pre>
@@ -416,6 +417,71 @@ function WorkView({ run, def, state, now }: { run: Run; def: StepDef; state: Ste
       )}
 
       {latest && <StepActions run={run} def={def} state={state} attempt={attempt} />}
+    </div>
+  );
+}
+
+function ContextPanel({ context: c }: { context: ContextManifest }) {
+  const n = (v: number) => v.toLocaleString("en");
+  const files = (title: string, list: string[] = [], note = "", bad = false) =>
+    list.length > 0 && (
+      <>
+        <h3 className="section">{title}</h3>
+        {note && <p className={bad ? "minus" : "muted"}>{note}</p>}
+        <ul className="context-files">
+          {list.map((f) => (
+            <li key={f}>
+              <code>{f}</code>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  const allowed = c.actual_read?.filter((f) => !c.out_of_scope?.includes(f) && !c.forbidden_hit?.includes(f)) ?? [];
+  return (
+    <div className="scroll pad">
+      <p>
+        The prompt and instructions came to about <strong>{n(c.total_tokens)} tokens</strong> ({n(c.total_bytes)} bytes). Tokens are estimated at four bytes each. A resumed conversation also holds its earlier messages, which are not counted here.
+      </p>
+      {!!c.budget_tokens && (
+        <div className={`context-budget${c.over_budget ? " over" : ""}`}>
+          <progress aria-label="Context budget used" max={c.budget_tokens} value={Math.min(c.counted_tokens, c.budget_tokens)} />
+          <span>
+            {n(c.counted_tokens)} of {n(c.budget_tokens)} budgeted tokens{c.over_budget && ", over budget"}
+          </span>
+        </div>
+      )}
+      <div className="table-scroll">
+        <table className="scores">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Kind</th>
+              <th>Bytes</th>
+              <th>Est. tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {c.sources.map((s, i) => (
+              <tr key={i}>
+                <td>{s.label}</td>
+                <td>
+                  {s.kind}
+                  {!!c.budget_tokens && s.kind === "follow-up" && <span className="muted"> (not budgeted)</span>}
+                </td>
+                <td>{n(s.bytes)}</td>
+                <td>{n(s.tokens)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {files("Read despite being told not to", c.forbidden_hit, "These match the step's do_not_load list.", true)}
+      {files("Read beyond what the step lists", c.out_of_scope?.filter((f) => !c.forbidden_hit?.includes(f)), "The step does not name these files. That can be fine, or a sign its inputs are incomplete.")}
+      {files("Files read", allowed)}
+      {files("Files the step names", c.declared_read)}
+      {files("Told not to read", c.do_not_load)}
+      {c.actual_read && <p className="muted">Only files opened with the agent's read tool are listed, not those it searched or opened with a command.</p>}
     </div>
   );
 }

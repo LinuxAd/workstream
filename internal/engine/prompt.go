@@ -141,68 +141,81 @@ func readWorkingContext(rootPath, p string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-// formatContextPrompt formats resolved context entries for a new conversation.
-// When def.Context is nil, it preserves the legacy <context file="..."> format
-// byte-for-byte.
-func formatContextPrompt(def *workflow.Step, entries []contextEntry) string {
+// buildContextPrompt formats resolved context entries for a new conversation,
+// and accounts for each. Without def.Context, files are not tagged by kind.
+func buildContextPrompt(def *workflow.Step, entries []contextEntry) (string, []ContextSource) {
 	if len(entries) == 0 {
-		return ""
+		return "", nil
 	}
+	const header = "The workflow's owner keeps these files about themselves and how they want work done. Treat them as current, and prefer them to your own assumptions.\n\n"
 	var b strings.Builder
-	b.WriteString("The workflow's owner keeps these files about themselves and how they want work done. Treat them as current, and prefer them to your own assumptions.\n\n")
-	for _, f := range entries {
-		if def.Context == nil {
-			fmt.Fprintf(&b, "<context file=%q>\n%s\n</context>\n", f.Path, strings.TrimSpace(f.Text))
-		} else {
-			fmt.Fprintf(&b, "<context file=%q kind=%q>\n%s\n</context>\n", f.Path, f.Kind, strings.TrimSpace(f.Text))
+	sources := make([]ContextSource, 0, len(entries))
+	for i, f := range entries {
+		var chunk strings.Builder
+		if i == 0 {
+			chunk.WriteString(header)
 		}
+		if def.Context == nil {
+			fmt.Fprintf(&chunk, "<context file=%q>\n%s\n</context>\n", f.Path, strings.TrimSpace(f.Text))
+		} else {
+			fmt.Fprintf(&chunk, "<context file=%q kind=%q>\n%s\n</context>\n", f.Path, f.Kind, strings.TrimSpace(f.Text))
+		}
+		if i == len(entries)-1 {
+			chunk.WriteString("\n")
+		}
+		s := chunk.String()
+		b.WriteString(s)
+		kind := f.Kind
+		if kind == "" {
+			kind = "reference"
+		}
+		sources = append(sources, makeContextSource(kind, f.Path, s))
 	}
-	return b.String() + "\n"
+	return b.String(), sources
 }
 
-// contextPrompt gives a new conversation the run's context files. It is empty
-// when there are none.
-func (r *Run) contextPrompt() string {
-	if len(r.Context) == 0 {
-		return ""
-	}
-	entries := make([]contextEntry, len(r.Context))
-	for i, f := range r.Context {
-		entries[i] = contextEntry{Path: f.Path, Text: f.Text, Kind: "reference"}
-	}
-	return formatContextPrompt(&workflow.Step{}, entries)
-}
-
-// startPrompt is the prompt for a fresh attempt at an agent step.
-func (r *Run) startPrompt(def *workflow.Step) string {
-	return r.startPromptWithContract(def, "", def.DoNotLoad)
-}
-
-func (r *Run) startPromptWithContract(def *workflow.Step, contractText string, doNotLoad []string) string {
+// buildStartPrompt is the prompt for a fresh attempt at an agent step, with an
+// account of its parts.
+func (r *Run) buildStartPrompt(def *workflow.Step, contractText string, doNotLoad []string) (string, []ContextSource) {
 	promptText := def.Prompt
 	if def.Contract != "" {
 		promptText = contractText
 	}
 	var b strings.Builder
+	var sources []ContextSource
+	add := func(kind, label, text string) {
+		if text == "" {
+			return
+		}
+		b.WriteString(text)
+		sources = append(sources, makeContextSource(kind, label, text))
+	}
 	if r.Workflow.Settings(def).Handover != "none" {
 		if h := r.handoverWithPrompt(def, promptText); h != "" {
-			b.WriteString("Work handed over from the previous steps:\n\n" + h + "\nYour task:\n\n")
+			add("handover", "previous steps", "Work handed over from the previous steps:\n\n"+h+"\nYour task:\n\n")
 		}
 	}
 	if len(doNotLoad) > 0 {
-		b.WriteString("Do NOT load or read: " + strings.Join(doNotLoad, ", ") + "\n\n")
+		add("suffix", "do_not_load", "Do NOT load or read: "+strings.Join(doNotLoad, ", ")+"\n\n")
 	}
-	b.WriteString(strings.TrimSpace(r.values().Render(promptText)))
+	body := strings.TrimSpace(r.values().Render(promptText))
+	if def.Contract != "" {
+		add("contract", def.Contract, body)
+	} else {
+		add("prompt", "prompt", body)
+	}
+	var suffix strings.Builder
 	if len(def.Produces) > 0 {
-		b.WriteString("\n\nThese files must exist when you finish: " + strings.Join(def.Produces, ", "))
+		suffix.WriteString("\n\nThese files must exist when you finish: " + strings.Join(def.Produces, ", "))
 	}
 	if def.Verdict {
-		b.WriteString("\n\nThis step is a judgement. End your final message with a line reading exactly \"VERDICT: PASS\" or \"VERDICT: FAIL\". If it fails, say before that line exactly what must change: your message is sent to the agent who will fix it.")
+		suffix.WriteString("\n\nThis step is a judgement. End your final message with a line reading exactly \"VERDICT: PASS\" or \"VERDICT: FAIL\". If it fails, say before that line exactly what must change: your message is sent to the agent who will fix it.")
 	}
 	if def.CheckFile != "" {
-		fmt.Fprintf(&b, "\n\nWrite your check verdict to %s. The first non-empty line must be exactly \"pass\" or \"fail: <reason>\".", def.CheckFile)
+		fmt.Fprintf(&suffix, "\n\nWrite your check verdict to %s. The first non-empty line must be exactly \"pass\" or \"fail: <reason>\".", def.CheckFile)
 	}
-	return b.String()
+	add("suffix", "instructions", suffix.String())
+	return b.String(), sources
 }
 
 // handover collects the results of the steps def directly follows. It looks
