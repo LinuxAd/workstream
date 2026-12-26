@@ -984,3 +984,35 @@ steps:
 		t.Errorf("Herdr was asked %q", got)
 	}
 }
+
+func TestPinRun(t *testing.T) {
+	h, _ := newServer(t)
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "workflows"), 0o755)
+	os.WriteFile(filepath.Join(src, "workflows", "a.yaml"), []byte(`
+name: A
+steps:
+  - {id: ok, type: shell, run: echo hi}
+`), 0o644)
+	testAPI(t, h, "POST", "/api/sources", map[string]any{"name": "pins", "path": src}, 200)
+	started := decodeAPI[struct{ ID string }](t, testAPI(t, h, "POST", "/api/runs", map[string]string{"source": "pins", "name": "a"}, 200))
+	waitForRun(t, h, "/api/runs/"+started.ID, func(r engine.Run) bool { return r.Status == engine.Succeeded })
+
+	testAPI(t, h, "POST", "/api/runs/missing/pin", map[string]bool{"pinned": true}, 404)
+
+	testAPI(t, h, "POST", "/api/runs/"+started.ID+"/pin", map[string]bool{"pinned": true}, 200)
+	if r := decodeAPI[engine.Run](t, testAPI(t, h, "GET", "/api/runs/"+started.ID, nil, 200)); !r.Pinned {
+		t.Fatalf("GET run pinned = false, want true")
+	}
+	if list := decodeAPI[[]engine.Summary](t, testAPI(t, h, "GET", "/api/runs", nil, 200)); len(list) != 1 || !list[0].Pinned {
+		t.Fatalf("GET runs = %+v, want pinned=true", list)
+	}
+
+	testAPI(t, h, "POST", "/api/runs/"+started.ID+"/pin", map[string]bool{"pinned": false}, 200)
+	if r := decodeAPI[engine.Run](t, testAPI(t, h, "GET", "/api/runs/"+started.ID, nil, 200)); r.Pinned {
+		t.Fatalf("GET run pinned = true, want false")
+	}
+	if list := decodeAPI[[]engine.Summary](t, testAPI(t, h, "GET", "/api/runs", nil, 200)); len(list) != 1 || list[0].Pinned {
+		t.Fatalf("GET runs = %+v, want pinned=false", list)
+	}
+}

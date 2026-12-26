@@ -56,6 +56,8 @@ Workflows can be made in the visual builder, written by hand, or drafted from a 
 
 An optional `category` (`wellness`, `gaming`, `programming`, `work`, `life advice`, `brainstorming` or `problem solving`) groups the workflow and its runs under a coloured heading and can be searched in the library. Runs keep the category from their launch-time workflow snapshot; workflows without one stay uncategorised. [The authoring guide](internal/workflow/authoring.md) covers the whole format.
 
+Pin any run from the **Runs** list or the run page to keep it in a **Pinned** section above **Finished** so it does not drop past the finished-history display limit as newer runs complete.
+
 ## Shared context
 
 A workflow can list files that every agent step is given, so facts and rules live in one place instead of in prompts:

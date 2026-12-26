@@ -234,6 +234,24 @@ func (e *Engine) SetKeptCommit(group, runID, commit string) error {
 	return ErrNotFound
 }
 
+// SetPinned pins or unpins a run so it stays visible in the runs list.
+func (e *Engine) SetPinned(runID string, pinned bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.runs[runID]
+	if !ok {
+		return ErrNotFound
+	}
+	if r.Pinned == pinned {
+		return nil
+	}
+	r.Pinned = pinned
+	e.save(r)
+	sum := e.summary(r)
+	e.opt.OnUpdate(Update{RunID: r.ID, Run: &sum})
+	return nil
+}
+
 // StartChild begins a run triggered by a foreach step in a parent run.
 func (e *Engine) StartChild(parentID, parentStep, id, title, workflowID string, w *workflow.Workflow, inputs map[string]string, ws workspace.Workspace, launch ...*AgentChoice) error {
 	var choice *AgentChoice

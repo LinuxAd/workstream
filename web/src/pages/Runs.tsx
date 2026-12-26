@@ -1,8 +1,8 @@
-import { Plus } from "lucide-react";
+import { Pin, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button, CategoryGroups, ConfirmButton, Empty, Failure, StatusBadge } from "../components/ui";
-import { del, get, type RunSummary } from "../lib/api";
+import { del, get, post, type RunSummary } from "../lib/api";
 import { ago, duration, money, tilde } from "../lib/format";
 import { harnessLabel, modelSummary } from "../lib/harness";
 import { useClock, useLoad, useStore, useTitle } from "../lib/store";
@@ -29,26 +29,38 @@ function Progress({ run }: { run: RunSummary }) {
 }
 
 export function RunRow({ run, now }: { run: RunSummary; now: number }) {
+  const { attempt } = useStore();
   const line = headline(run);
   return (
-    <Link to={`/runs/${run.id}`} className={`run-row ${run.status}`}>
-      <div className="run-main">
-        <strong>{run.title}</strong>
-        <span className="muted">
-          {run.workflow}
-          {run.project && ` in ${tilde(run.project)}`}
-        </span>
-        {line && <span className="run-line">{line}</span>}
-      </div>
-      <Progress run={run} />
-      <div className="run-side">
-        <StatusBadge status={run.status} />
-        <span className="muted">
-          {run.status === "running" ? duration(run.created_at, undefined, now) : ago(run.updated_at, now)}
-          {run.cost_usd > 0 && ` · ${money(run.cost_usd)}`}
-        </span>
-      </div>
-    </Link>
+    <div className={`run-row ${run.status}`}>
+      <Link to={`/runs/${run.id}`} className="run-link">
+        <div className="run-main">
+          <strong>{run.title}</strong>
+          <span className="muted">
+            {run.workflow}
+            {run.project && ` in ${tilde(run.project)}`}
+          </span>
+          {line && <span className="run-line">{line}</span>}
+        </div>
+        <Progress run={run} />
+        <div className="run-side">
+          <StatusBadge status={run.status} />
+          <span className="muted">
+            {run.status === "running" ? duration(run.created_at, undefined, now) : ago(run.updated_at, now)}
+            {run.cost_usd > 0 && ` · ${money(run.cost_usd)}`}
+          </span>
+        </div>
+      </Link>
+      <Button
+        kind="quiet"
+        icon={Pin}
+        className={`run-pin ${run.pinned ? "pinned" : ""}`}
+        aria-label={run.pinned ? "Unpin run" : "Pin run"}
+        aria-pressed={!!run.pinned}
+        tip={run.pinned ? "Unpin this run so it follows the normal history limit" : "Pin this run so it stays in the runs list"}
+        onClick={() => attempt(() => post(`/runs/${run.id}/pin`, { pinned: !run.pinned }))}
+      />
+    </div>
   );
 }
 
@@ -107,7 +119,8 @@ export function RunsPage() {
   const groups: [string, RunSummary[]][] = [
     ["Your turn", runs.filter((r) => r.status === "waiting")],
     ["Running", runs.filter((r) => r.status === "running")],
-    ["Finished", runs.filter((r) => r.status !== "waiting" && r.status !== "running")],
+    ["Pinned", runs.filter((r) => r.pinned && r.status !== "waiting" && r.status !== "running")],
+    ["Finished", runs.filter((r) => !r.pinned && r.status !== "waiting" && r.status !== "running")],
   ];
   return (
     <div className="page">

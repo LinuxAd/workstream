@@ -27,6 +27,7 @@ type Run struct {
 	WorkflowID string             `json:"workflow_id"` // source/name
 	Workflow   *workflow.Workflow `json:"workflow"`
 	Inputs     map[string]string  `json:"inputs"`
+	Pinned     bool               `json:"pinned,omitempty"`
 	// Context is the workflow's context files as they were when the run started.
 	Context []workflow.ContextFile `json:"context,omitempty"`
 	// StepContext holds factory context files named only in step-level context
@@ -285,6 +286,7 @@ type Summary struct {
 	Steps       []StepSummary `json:"steps"`
 	Group       string        `json:"group,omitempty"`
 	Winner      bool          `json:"winner,omitempty"`
+	Pinned      bool          `json:"pinned,omitempty"`
 }
 
 type StepSummary struct {
@@ -317,7 +319,7 @@ func (r *Run) summary() Summary {
 		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID, Category: r.Workflow.Category,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
 		ParentRunID: r.ParentRunID, BudgetUSD: r.BudgetUSD, CostUSD: r.cost(),
-		Group: r.Group, Winner: r.Winner,
+		Group: r.Group, Winner: r.Winner, Pinned: r.Pinned,
 	}
 	if r.Workspace.Repo != "" {
 		s.Project = r.Workspace.Repo

@@ -131,6 +131,15 @@ func (s *Server) Handler() http.Handler {
 	api("DELETE /api/runs/{run}", func(r *http.Request) (any, error) { return nil, s.Engine.Delete(r.PathValue("run")) })
 	api("POST /api/runs/{run}/cancel", func(r *http.Request) (any, error) { return nil, s.Engine.Cancel(r.PathValue("run")) })
 	api("POST /api/runs/{run}/yolo", func(r *http.Request) (any, error) { return nil, s.Engine.EnableYolo(r.PathValue("run")) })
+	api("POST /api/runs/{run}/pin", func(r *http.Request) (any, error) {
+		in, err := body[struct {
+			Pinned bool `json:"pinned"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return nil, s.Engine.SetPinned(r.PathValue("run"), in.Pinned)
+	})
 	api("POST /api/runs/{run}/budget", func(r *http.Request) (any, error) {
 		in, err := body[struct {
 			BudgetUSD float64 `json:"budget_usd"`

@@ -193,6 +193,8 @@ A launch that fails before its run starts removes what it made: the worktree and
 
 Deleting a finished run deletes its record and any scratch files. Projects and repos worked on in place are kept. A worktree is deleted along with its uncommitted changes, which the confirmation says. Its branch is deleted too, unless it holds commits that no other branch, tag or remote has. A worktree locked in git is left alone and the run is kept.
 
+**Pinning.** Any run can be pinned or unpinned with `POST /api/runs/{run}/pin` (`{"pinned": true|false}`). The flag is saved on the run and broadcast over `/api/events`. On the Runs page, pinned waiting or running runs stay in their live section; once finished, they appear in a **Pinned** section above **Finished** and are exempt from the finished-history display limit.
+
 ## 6. Architecture
 
 ```
@@ -389,7 +391,7 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 
 | Screen | Job |
 |---|---|
-| **Runs** | Home. "Needs you" first, then active runs, then history, each grouped by workflow category. History shows the most recent runs first within each category |
+| **Runs** | Home. "Needs you" first, then active runs, then pinned finished runs, then history, each grouped by workflow category. History shows the most recent runs first within each category (initially 20, with "Show more") |
 | **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output, context and prompt; run-wide changes and files |
 | **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |

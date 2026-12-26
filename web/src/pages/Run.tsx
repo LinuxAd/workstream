@@ -1,4 +1,4 @@
-import { ArrowRight, Code2, Copy, ExternalLink, FilePen, FolderOpen, Hand, Pencil, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
+import { ArrowRight, Code2, Copy, ExternalLink, FilePen, FolderOpen, Hand, Pencil, Pin, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgentActivity, Terminal, useEvents } from "../components/Activity";
@@ -176,6 +176,15 @@ function RunView({ run }: { run: Run }) {
           </p>
         </div>
         <div className="actions">
+          <Button
+            kind="quiet"
+            icon={Pin}
+            className={`run-pin ${run.pinned ? "pinned" : ""}`}
+            aria-label={run.pinned ? "Unpin run" : "Pin run"}
+            aria-pressed={!!run.pinned}
+            tip={run.pinned ? "Unpin this run so it follows the normal history limit" : "Pin this run so it stays in the runs list"}
+            onClick={() => attempt(() => post(`/runs/${run.id}/pin`, { pinned: !run.pinned }))}
+          />
           <Button kind="quiet" icon={FolderOpen} tip={`Show the files this run works on in Finder: ${tilde(run.workspace.path)}`} aria-label="Open folder" onClick={() => open("folder")} />
           <Button kind="quiet" icon={SquareTerminal} tip="Open a terminal in this run's folder, to look around or run commands yourself. Choose which terminal in Settings" aria-label="Open in terminal" onClick={() => open("terminal")} />
           <Button kind="quiet" icon={Code2} tip="Open this run's folder in your editor. Choose which editor in Settings" aria-label="Open in editor" onClick={() => open("editor")} />

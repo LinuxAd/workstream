@@ -937,3 +937,70 @@ steps:
 		t.Errorf("then %q started", m)
 	}
 }
+
+func TestSetPinned(t *testing.T) {
+	f := newFixture(t, nil)
+	var mu sync.Mutex
+	var updates []Update
+	e, err := New(Options{
+		Dir:         f.dir,
+		Home:        f.dir,
+		Telemetry:   f.metrics,
+		Harness:     func(string) (harness.Harness, error) { return f.h, nil },
+		MaxParallel: func() int { return 2 },
+		OnUpdate: func(u Update) {
+			mu.Lock()
+			updates = append(updates, u)
+			mu.Unlock()
+		},
+		Notify: func(Summary, string) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.e = e
+	defer func() { f.e.Close() }()
+
+	w, issues := workflow.Parse([]byte(`name: T
+steps:
+  - {id: a, type: shell, run: echo ok}
+`))
+	if len(issues) > 0 {
+		t.Fatal(issues)
+	}
+	f.must(f.e.Start("r", "T", "s/t", w, nil, workspace.Workspace{Type: "scratch", Path: f.ws}))
+	f.wait(Succeeded)
+
+	if err := f.e.SetPinned("missing", true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing run err = %v, want ErrNotFound", err)
+	}
+
+	mu.Lock()
+	updates = nil
+	mu.Unlock()
+
+	f.must(f.e.SetPinned("r", true))
+	f.must(f.e.SetPinned("r", true)) // idempotent: no second update
+	if got := f.e.List(); len(got) != 1 || !got[0].Pinned {
+		t.Fatalf("List() = %+v, want Pinned=true", got)
+	}
+	mu.Lock()
+	if len(updates) != 1 || updates[0].Run == nil || !updates[0].Run.Pinned {
+		t.Fatalf("updates after pin = %+v, want one Pinned=true update", updates)
+	}
+	mu.Unlock()
+
+	// Survives reload.
+	f.e.Close()
+	f.open()
+	if got := f.e.List(); len(got) != 1 || !got[0].Pinned {
+		t.Fatalf("List() after reload = %+v, want Pinned=true", got)
+	}
+
+	f.must(f.e.SetPinned("r", false))
+	f.e.Close()
+	f.open()
+	if got := f.e.List(); len(got) != 1 || got[0].Pinned {
+		t.Fatalf("List() after unpin reload = %+v, want Pinned=false", got)
+	}
+}

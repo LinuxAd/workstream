@@ -197,6 +197,7 @@ export interface Run {
   steps: Record<string, StepState>;
   parent_run_id?: string;
   yolo?: boolean;
+  pinned?: boolean;
   launch_agent?: AgentChoice;
   agent_override?: AgentChoice;
   group?: string;
@@ -219,6 +220,7 @@ export interface RunSummary {
   parent_run_id?: string;
   group?: string;
   winner?: boolean;
+  pinned?: boolean;
   steps: {
     id: string;
     name: string;
