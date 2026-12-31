@@ -312,6 +312,41 @@ func (w Workspace) Changes() ([]Change, error) {
 	return changes, err
 }
 
+// Diff compares two versions of a text file, in the same form as Changes.
+func Diff(path, before, after string) (Change, error) {
+	c := Change{Path: path, Status: "modified"}
+	dir, err := os.MkdirTemp("", "workstream-diff")
+	if err != nil {
+		return c, err
+	}
+	defer os.RemoveAll(dir)
+	for name, text := range map[string]string{"before": before, "after": after} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			return c, err
+		}
+	}
+	cmd := exec.Command("git", "diff", "--no-index", "--text", "--no-color", "--no-ext-diff", "before", "after")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) { // 1 means they differ
+		return c, fmt.Errorf("git diff: %w", err)
+	}
+	_, hunks, ok := strings.Cut(string(out), "\n@@")
+	if !ok {
+		return c, nil
+	}
+	c.Diff = "@@" + strings.TrimRight(hunks, "\n")
+	for _, line := range strings.Split(c.Diff, "\n") {
+		if strings.HasPrefix(line, "+") {
+			c.Added++
+		} else if strings.HasPrefix(line, "-") {
+			c.Deleted++
+		}
+	}
+	return c, nil
+}
+
 type File struct {
 	Path string `json:"path"`
 	Size int64  `json:"size"`

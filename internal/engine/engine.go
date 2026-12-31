@@ -66,6 +66,9 @@ type Options struct {
 	// MaxParallelFree limits those, within MaxParallel, and is needed with it.
 	IsFree          func(harness, model string) bool
 	MaxParallelFree func() int
+	// Workflow reads a workflow from the library as it is now, or says why it
+	// cannot be changed there. Nil means that runs are never reviewed.
+	Workflow func(id string) (path, yaml string, err error)
 	// Notify is called when a run starts to need a person, or ends.
 	Notify func(run Summary, message string)
 	// StartChild creates and starts a child workflow run for a foreach step.
@@ -113,6 +116,9 @@ func New(opt Options) (*Engine, error) {
 			if s.Status == Running {
 				finish(s, Failed, errInterrupted.Error())
 			}
+		}
+		if r.Review != nil && r.Review.Status == Running {
+			r.Review.Status, r.Review.Error = Failed, reviewInterrupted
 		}
 	}
 	e.mu.Lock()
@@ -423,6 +429,7 @@ func (e *Engine) changed(r *Run, was Status) {
 				}
 			}
 		}
+		e.autoReview(r)
 	}
 }
 
@@ -524,7 +531,7 @@ func (e *Engine) isFree(harness, model string) bool {
 }
 
 // acquire waits for a free agent slot. A free model also needs one of the
-// smaller number of places for those.
+// smaller number of places for those. A review has no log, so l may be nil.
 func (e *Engine) acquire(ctx context.Context, l *eventLog, free bool) error {
 	stop := context.AfterFunc(ctx, func() {
 		e.mu.Lock()
@@ -536,7 +543,7 @@ func (e *Engine) acquire(ctx context.Context, l *eventLog, free bool) error {
 	defer e.mu.Unlock()
 	told := false
 	for (e.agents >= e.opt.MaxParallel() || free && e.free >= e.opt.MaxParallelFree()) && ctx.Err() == nil {
-		if !told {
+		if !told && l != nil {
 			told = true
 			go l.emit(harness.Event{Kind: harness.KindNotice, Text: "Waiting for another agent to finish"})
 		}
@@ -1580,6 +1587,9 @@ func (e *Engine) Delete(runID string) error {
 		return err
 	}
 	delete(e.runs, runID)
+	if cancel, ok := e.cancels[reviewKey(runID)]; ok {
+		cancel(errCancelled)
+	}
 	e.opt.OnUpdate(Update{RunID: runID, Deleted: true})
 	e.publishAncestors(r)
 	return nil
@@ -1600,7 +1610,8 @@ func (e *Engine) List() []Summary {
 	return out
 }
 
-// Get returns a run as JSON, so that callers never share live state.
+// Get returns a run as JSON, so that callers never share live state. It adds how
+// many changes people asked for.
 func (e *Engine) Get(id string) (json.RawMessage, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -1608,7 +1619,11 @@ func (e *Engine) Get(id string) (json.RawMessage, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	return json.Marshal(r)
+	asked, _ := r.requests()
+	return json.Marshal(struct {
+		*Run
+		Requests int `json:"requests"`
+	}{r, len(asked)})
 }
 
 func (e *Engine) Workspace(id string) (workspace.Workspace, error) {

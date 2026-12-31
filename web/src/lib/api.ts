@@ -202,6 +202,28 @@ export interface Run {
   agent_override?: AgentChoice;
   group?: string;
   winner?: boolean;
+  /** How many changes people asked for. */
+  requests: number;
+  review?: Review;
+}
+
+/** An edit to the workflow or its context files that would save asking for the same change again. */
+export interface Suggestion {
+  id: string;
+  title: string;
+  reason: string;
+  quote: string;
+  changes: Change[];
+  state?: "applied" | "dismissed";
+}
+
+export interface Review {
+  status: "running" | "succeeded" | "failed";
+  error?: string;
+  harness: string;
+  model?: string;
+  cost_usd?: number;
+  suggestions: Suggestion[];
 }
 
 export interface RunSummary {
@@ -221,6 +243,8 @@ export interface RunSummary {
   group?: string;
   winner?: boolean;
   pinned?: boolean;
+  /** Suggested improvements that nobody has decided on. */
+  suggestions?: number;
   steps: {
     id: string;
     name: string;

@@ -171,6 +171,7 @@ dialog footer .muted { margin-right: auto; }
 .run-main .muted, .run-line, .run-side .muted { font-size: 13.5px; }
 .run-row.waiting .run-line { color: var(--turn); font-weight: 600; }
 .run-row.failed .run-line { color: var(--bad); }
+.run-suggestions svg { vertical-align: -2px; }
 .run-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .progress { display: flex; gap: 3px; }
 .progress i { width: 14px; height: 6px; border-radius: 3px; background: var(--line); }
@@ -256,6 +257,13 @@ dialog footer .muted { margin-right: auto; }
 .stage > .tabs { flex: none; padding: 9px 14px; border-bottom: 1px solid var(--line); }
 .stage > .failure { margin: 14px 24px 0; }
 .turn-bar { display: flex; align-items: center; gap: 8px; border: 0; background: var(--turn-soft); color: var(--turn); font: inherit; font-weight: 600; padding: 9px 24px; cursor: pointer; text-align: left; }
+.improve-bar { display: flex; align-items: center; gap: 8px; border: 0; background: var(--accent-soft); color: var(--accent); font: inherit; font-weight: 600; padding: 9px 24px; cursor: pointer; text-align: left; }
+.improvements { display: flex; flex-direction: column; gap: 16px; }
+.improvements .changes-head { gap: 14px; margin: 0; }
+.suggestion { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; }
+.suggestion blockquote { margin: 0; color: var(--muted); }
+.suggestion.dismissed { opacity: 0.6; }
+.suggestion footer { display: flex; gap: 8px; }
 .work { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .work-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 10px 24px; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .work-head select { width: auto; padding: 4px 8px; }

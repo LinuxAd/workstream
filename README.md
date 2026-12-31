@@ -69,6 +69,14 @@ context:
 
 They are read when a run starts, so edits reach the next run.
 
+## Learning from your corrections
+
+If you ask for changes during a run, an agent reads your requests once it succeeds and suggests edits to the workflow and its context files, so that you do not have to ask again. If you sent a report back with "Always start with a summary. The March figures are late", it might suggest that the writing step and the later review step both expect a summary, and leave March alone.
+
+Suggestions appear under **Improvements** on the run, each with your words and a diff. **Apply** makes the edits and **Dismiss** leaves the files as they are. Nothing is edited before you apply it, and nothing is committed: workflow edits wait on the **Workflows** page. For older runs, choose **Look for improvements** there.
+
+It uses the agent that acted on your request, and gives it only the context files that agent's harness has already had in that run. The cost counts towards the run's spending cap. Runs decided by Yolo mode alone have nothing to learn from.
+
 ## Where things are
 
 | | |

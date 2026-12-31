@@ -56,6 +56,8 @@ type Run struct {
 	Group      string `json:"group,omitempty"`
 	Winner     bool   `json:"winner,omitempty"`
 	KeptCommit string `json:"kept_commit,omitempty"`
+	// Review looks for lasting improvements in what a person asked to change.
+	Review *Review `json:"review,omitempty"`
 }
 
 // ChildRun tracks one triggered workflow run from a foreach step.
@@ -287,6 +289,7 @@ type Summary struct {
 	Group       string        `json:"group,omitempty"`
 	Winner      bool          `json:"winner,omitempty"`
 	Pinned      bool          `json:"pinned,omitempty"`
+	Suggestions int           `json:"suggestions,omitempty"` // improvements nobody has decided on
 }
 
 type StepSummary struct {
@@ -303,13 +306,16 @@ type StepSummary struct {
 	Models  []string `json:"models,omitempty"`
 }
 
-// cost is what the run's own attempts spent, without its child runs.
+// cost is what the run's own attempts and review spent, without its child runs.
 func (r *Run) cost() float64 {
 	var total float64
 	for _, s := range r.Steps {
 		for _, a := range s.Attempts {
 			total += a.CostUSD
 		}
+	}
+	if r.Review != nil {
+		total += r.Review.CostUSD
 	}
 	return total
 }
@@ -319,7 +325,7 @@ func (r *Run) summary() Summary {
 		ID: r.ID, Title: r.Title, Workflow: r.Workflow.Name, WorkflowID: r.WorkflowID, Category: r.Workflow.Category,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, FinishedAt: r.FinishedAt,
 		ParentRunID: r.ParentRunID, BudgetUSD: r.BudgetUSD, CostUSD: r.cost(),
-		Group: r.Group, Winner: r.Winner, Pinned: r.Pinned,
+		Group: r.Group, Winner: r.Winner, Pinned: r.Pinned, Suggestions: r.Review.undecided(),
 	}
 	if r.Workspace.Repo != "" {
 		s.Project = r.Workspace.Repo

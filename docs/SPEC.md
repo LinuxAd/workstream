@@ -195,6 +195,20 @@ Deleting a finished run deletes its record and any scratch files. Projects and r
 
 **Pinning.** Any run can be pinned or unpinned with `POST /api/runs/{run}/pin` (`{"pinned": true|false}`). The flag is saved on the run and broadcast over `/api/events`. On the Runs page, pinned waiting or running runs stay in their live section; once finished, they appear in a **Pinned** section above **Finished** and are exempt from the finished-history display limit.
 
+### Learning from requested changes
+
+When a run succeeds after a person asked for changes, an agent reads those requests and suggests lasting edits to the workflow and its context files, so that the next run does not need the same corrections. The person applies or dismisses each suggestion. Nothing is edited without that click, and Workstream commits nothing.
+
+- **What counts.** Feedback a person sent from a handoff, and instructions they gave when rerunning or continuing an agent step. Yolo decisions, check loops and answers to an agent's questions do not. A request recorded on both the handoff and the step it reopened counts once.
+- **When.** By itself when a run reaches `succeeded` with requests that no review has covered, including after it was reopened. A failed review is not repeated by itself. A person can also start one for any finished run with requests, older runs included, and can ask again **(call)**: all the requests are read again, decided suggestions are kept and the agent is told of them, and undecided ones are replaced. The built-in workflows and those no longer in the library, or that do not parse, are left out, and asking for a review says why.
+- **Never in the way.** A review does not delay or change the run's status, and its failure does not fail the run. It waits for an agent slot like any step **(call)** and stops after 20 minutes. Its cost is shown, and counts in the run's total and against its spending cap; once the cap is reached none starts. It is not on the scoreboard. If the server stops, the review is marked as interrupted and can be tried again. Deleting the run stops it.
+- **Which agent.** The harness and model of the latest agent attempt that was told of a request, not the Settings default or decision agent. Context files can be private, so they must not go to a provider that the workflow did not already send them to. For the same reason the agent gets only the files given to an agent attempt that answered on that harness, without those the step's `do_not_load` names. On harnesses other than Claude Code the model must match too, as each model can have a different provider **(call)**. Workspace files listed as context belong to the run and are left out **(call)**.
+- **What it does.** A new session with read permissions, in an empty temporary folder, gets the requests, the authoring guide, and the workflow and context files as they are now. It is told to drop one-off facts, to follow each lasting change through every step, later reviewers above all, to keep the edits of one change together, and to keep personal details out of the workflow.
+- **Suggestions** have a title, a reason, the person's words quoted, and edits that each replace text occurring exactly once in a file, so comments survive. Before they are shown, Workstream checks that the quote is in a request, that only the workflow or an allowed context file is edited, that every edit fits, and that the workflow is still valid. Problems are sent back once. What is still wrong is dropped, and the review fails if nothing is left.
+- **Applying** repeats those checks against the files at that moment, working out the allowed files again on the server. If an edit no longer fits, nothing is written and the page says why. All the edits of a suggestion are written, or none: if a later file cannot be written, the earlier ones are put back. Symlinks and file modes are kept. Edits to a workflow then show as uncommitted changes on the Workflows page.
+
+The review is part of `run.json` and is announced over `/api/events` like any change to the run. `POST /api/runs/{run}/suggestions` starts one, and `POST /api/runs/{run}/suggestions/{id}/apply` or `/dismiss` decides on a suggestion.
+
 ## 6. Architecture
 
 ```
@@ -391,8 +405,8 @@ One idea organises the interface: **orange means it is your turn.** Nothing else
 
 | Screen | Job |
 |---|---|
-| **Runs** | Home. "Needs you" first, then active runs, then pinned finished runs, then history, each grouped by workflow category. History shows the most recent runs first within each category (initially 20, with "Show more") |
-| **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output, context and prompt; run-wide changes and files |
+| **Runs** | Home. "Needs you" first, then active runs, then pinned finished runs, then history, each grouped by workflow category. History shows the most recent runs first within each category (initially 20, with "Show more"). A quiet line marks runs with undecided suggestions, not in orange, as nothing is blocked |
+| **Run** | The flow on the left, the selected step on the right. A waiting handoff opens by itself, with documents rendered and editable and the decision at the bottom. Tabs for activity, output, context and prompt; run-wide changes and files. After a person has asked for changes, **Improvements** shows the [suggested edits](#learning-from-requested-changes) as diffs, to apply or dismiss |
 | **Workflows** | Library by source, grouped by category, with search, sync, uncommitted changes, and commit and push |
 | **Start** | A form generated from the inputs, with the workspace choice and a preview of the flow |
 | **Builder** | Flow, step settings and YAML, all editing the same document. Insert steps between steps. Errors appear on the step concerned. While the YAML cannot be read, or a setting holds the wrong kind of value, the last readable picture stays and the YAML can still be edited. **Undo** takes back the last 30 changes in order, with a burst of typing counted as one |
@@ -430,6 +444,7 @@ A separate repo, `workstream-workflows`, with a README on authoring and these st
 - Go unit tests: parsing, validation, templates, conditions.
 - Engine tests with a scripted harness: ordering, parallelism, handoff approve and revise, questions, check loops, loop limits, skip, cancel, restart.
 - A fake `claude` executable for the stream parser and arguments.
+- Reviews of requested changes: which requests count, the agent and files used, unusable replies, applying, refusals and restarts.
 - HTTP tests for host and origin checks and path confinement.
 - The built-in improve workflow, including its landing script, against a stand-in repo.
 - `make smoke`: the main pages of the built app in headless Chrome.

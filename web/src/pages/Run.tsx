@@ -1,10 +1,11 @@
-import { ArrowRight, Code2, Copy, ExternalLink, FilePen, FolderOpen, Hand, Pencil, Pin, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
+import { ArrowRight, Code2, Copy, ExternalLink, FilePen, FolderOpen, Hand, Lightbulb, Pencil, Pin, RotateCcw, SquareTerminal, StepForward, Trash2, Undo2, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgentActivity, Terminal, useEvents } from "../components/Activity";
 import { Changes } from "../components/Diff";
 import { Diagnostics } from "../components/Diagnostics";
 import { Flow } from "../components/Flow";
+import { Improvements } from "../components/Improvements";
 import { Markdown } from "../components/Markdown";
 import { ModelInput } from "../components/ModelInput";
 import { AutoTextarea, Button, ConfirmButton, Empty, Failure, FieldForm, Labelled, StatusBadge, statusText, stepNoun, Switch, Tabs } from "../components/ui";
@@ -15,7 +16,7 @@ import { duration, money, plural, stripAnsi, tilde, tokens } from "../lib/format
 import { continuationChoice, enforces, harnessLabel, harnessNames, ladderModel, modelChoices, modelHelp, modelSummary, pastDecisions, structuredActivity, takeOverCommand } from "../lib/harness";
 import { useClock, useDraft, useLoad, useStore, useTitle } from "../lib/store";
 
-type View = "step" | "changes" | "files";
+type View = "step" | "changes" | "files" | "improvements";
 
 export function RunPage() {
   const { id } = useParams();
@@ -98,7 +99,6 @@ function RunView({ run }: { run: Run }) {
   const { attempt } = useStore();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const view = (params.get("view") as View) ?? "step";
   const picked = params.get("step");
   const focus = focusOf(run);
   const selected = picked && run.steps[picked] ? picked : focus;
@@ -106,6 +106,10 @@ function RunView({ run }: { run: Run }) {
   const improving = run.workflow_id === improveID;
   const comparing = run.workflow_id === compareID;
   const live = run.status === "running" || run.status === "waiting";
+  const improvable = !!run.review || (!live && run.requests > 0 && !improving && !comparing);
+  const asked = (params.get("view") as View) ?? "step";
+  const view = asked === "improvements" && !improvable ? "step" : asked;
+  const undecided = run.review?.suggestions.filter((s) => !s.state).length ?? 0;
   const go = (p: Record<string, string>) => setParams(p, { replace: true });
 
   // Kept here so that edits outlive the document's tab, its step and a new attempt.
@@ -229,6 +233,7 @@ function RunView({ run }: { run: Run }) {
               ["step", def.name, "The selected step: what it did and what you can do next"],
               ["changes", "Changes", "Every file that differs from when the run started"],
               ["files", "Files", "Browse and edit the files in the workspace"],
+              ...(improvable ? [["improvements", undecided ? `Improvements (${undecided})` : "Improvements", "Lasting edits to the workflow and its context files, from the changes you asked for"] as [View, string, string]] : []),
             ]}
           />
           {waitingElsewhere && (
@@ -236,7 +241,16 @@ function RunView({ run }: { run: Run }) {
               <Hand size={15} /> Your turn: {waitingElsewhere.name} <ArrowRight size={15} />
             </button>
           )}
-          {view === "changes" ? (
+          {undecided > 0 && !waitingElsewhere && view !== "improvements" && (
+            <button className="improve-bar" onClick={() => go({ view: "improvements", step: selected })}>
+              <Lightbulb size={15} /> {plural(undecided, "suggestion")} to improve this workflow <ArrowRight size={15} />
+            </button>
+          )}
+          {view === "improvements" ? (
+            <div className="scroll pad">
+              <Improvements run={run} />
+            </div>
+          ) : view === "changes" ? (
             <div className="scroll pad">
               <ChangesView run={run} />
             </div>

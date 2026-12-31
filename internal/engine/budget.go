@@ -52,6 +52,11 @@ func (e *Engine) publishAncestors(r *Run) {
 func (e *Engine) budgetFor(r *Run, step float64) (float64, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.budgetLeft(r, step)
+}
+
+// budgetLeft is budgetFor for a caller that holds e.mu.
+func (e *Engine) budgetLeft(r *Run, step float64) (float64, error) {
 	root := e.root(r)
 	if root.BudgetUSD == 0 {
 		return step, nil

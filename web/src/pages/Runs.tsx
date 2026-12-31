@@ -1,9 +1,9 @@
-import { Pin, Plus } from "lucide-react";
+import { Lightbulb, Pin, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button, CategoryGroups, ConfirmButton, Empty, Failure, StatusBadge } from "../components/ui";
 import { del, get, post, type RunSummary } from "../lib/api";
-import { ago, duration, money, tilde } from "../lib/format";
+import { ago, duration, money, plural, tilde } from "../lib/format";
 import { harnessLabel, modelSummary } from "../lib/harness";
 import { useClock, useLoad, useStore, useTitle } from "../lib/store";
 
@@ -41,6 +41,11 @@ export function RunRow({ run, now }: { run: RunSummary; now: number }) {
             {run.project && ` in ${tilde(run.project)}`}
           </span>
           {line && <span className="run-line">{line}</span>}
+          {!!run.suggestions && (
+            <span className="muted run-suggestions">
+              <Lightbulb size={13} /> {plural(run.suggestions, "suggestion")} to improve this workflow
+            </span>
+          )}
         </div>
         <Progress run={run} />
         <div className="run-side">

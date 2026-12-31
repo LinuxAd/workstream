@@ -55,23 +55,27 @@ type yoloDecision struct {
 	Fields  map[string]string
 }
 
-// parseYoloDecision reads the first JSON object with an "action" key, which
-// models often wrap in a Markdown fence or prose.
-func parseYoloDecision(output string) (yoloDecision, error) {
-	var d yoloDecision
-	var obj map[string]json.RawMessage
+// findObject returns the first JSON object in a model's reply that has a key, or
+// nil. Models often wrap one in a Markdown fence or prose.
+func findObject(output, key string) map[string]json.RawMessage {
 	for i := strings.IndexByte(output, '{'); i >= 0; {
-		obj = nil
-		if json.NewDecoder(strings.NewReader(output[i:])).Decode(&obj) == nil && obj["action"] != nil {
-			break
+		var obj map[string]json.RawMessage
+		if json.NewDecoder(strings.NewReader(output[i:])).Decode(&obj) == nil && obj[key] != nil {
+			return obj
 		}
-		obj = nil
 		next := strings.IndexByte(output[i+1:], '{')
 		if next < 0 {
 			break
 		}
 		i += next + 1
 	}
+	return nil
+}
+
+// parseYoloDecision reads the first JSON object with an "action" key.
+func parseYoloDecision(output string) (yoloDecision, error) {
+	var d yoloDecision
+	obj := findObject(output, "action")
 	if obj == nil {
 		return d, errors.New(`invalid decision JSON: no object with an "action" key`)
 	}

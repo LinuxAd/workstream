@@ -221,6 +221,7 @@ func serve(port int, open, lan bool) error {
 				notify(run.Title, message)
 			}
 		},
+		Workflow:   s.LibraryWorkflow,
 		StartChild: s.StartChild,
 		WatchRun:   s.WatchRun,
 	})

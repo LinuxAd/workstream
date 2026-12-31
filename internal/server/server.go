@@ -149,6 +149,13 @@ func (s *Server) Handler() http.Handler {
 		}
 		return nil, s.Engine.SetBudget(r.PathValue("run"), in.BudgetUSD)
 	})
+	api("POST /api/runs/{run}/suggestions", func(r *http.Request) (any, error) { return nil, s.Engine.Review(r.PathValue("run")) })
+	api("POST /api/runs/{run}/suggestions/{id}/apply", func(r *http.Request) (any, error) {
+		return nil, s.Engine.ApplySuggestion(r.PathValue("run"), r.PathValue("id"))
+	})
+	api("POST /api/runs/{run}/suggestions/{id}/dismiss", func(r *http.Request) (any, error) {
+		return nil, s.Engine.DismissSuggestion(r.PathValue("run"), r.PathValue("id"))
+	})
 	api("POST /api/runs/{run}/steps/{step}/{action}", s.stepAction)
 	api("GET /api/runs/{run}/steps/{step}/attempts/{n}/events", func(r *http.Request) (any, error) {
 		n, err := strconv.Atoi(r.PathValue("n"))
@@ -823,6 +830,25 @@ func check(src string) checked {
 		issues = []workflow.Issue{}
 	}
 	return checked{w, issues}
+}
+
+// LibraryWorkflow gives a run's workflow as it is now in the library, or why it
+// cannot be changed there.
+func (s *Server) LibraryWorkflow(id string) (path, yaml string, err error) {
+	source, name, ok := strings.Cut(id, "/")
+	if !ok {
+		return "", "", errors.New("This run's workflow is built into Workstream, so there is nothing in your library to improve")
+	}
+	d, err := s.Library.Get(source, name)
+	if errors.Is(err, library.ErrNotFound) {
+		return "", "", errors.New("This run's workflow is no longer in your library")
+	} else if err != nil {
+		return "", "", err
+	}
+	if len(d.Issues) > 0 {
+		return "", "", fmt.Errorf("The workflow has a problem to fix first: %s", d.Issues[0])
+	}
+	return d.Path, d.YAML, nil
 }
 
 // draft has an agent write a workflow, or change an existing one.
