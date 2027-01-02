@@ -120,6 +120,9 @@ func New(opt Options) (*Engine, error) {
 		if r.Review != nil && r.Review.Status == Running {
 			r.Review.Status, r.Review.Error = Failed, reviewInterrupted
 		}
+		if r.Review != nil && r.Review.Suggestions == nil {
+			r.Review.Suggestions = []Suggestion{} // older versions saved null when nothing was found
+		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()

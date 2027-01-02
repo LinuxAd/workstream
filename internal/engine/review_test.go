@@ -355,6 +355,26 @@ func TestReviewStartsOnlyForNewRequests(t *testing.T) {
 	})
 }
 
+// The run page reads the suggestions as a list, so null breaks it.
+func TestReviewThatFindsNothingHasAnEmptyList(t *testing.T) {
+	v := newReviewed(t, menuFlow, func(context.Context, int) (string, error) { return reply(), nil })
+	v.finish()
+	if v.review(Succeeded).Suggestions == nil {
+		t.Error("suggestions are null")
+	}
+	v.e.Close()
+	// Runs were once saved with null.
+	path := filepath.Join(v.dir, "r", "run.json")
+	v.write(path, strings.Replace(v.read(path), `"suggestions": []`, `"suggestions": null`, 1))
+	if !strings.Contains(v.read(path), `"suggestions": null`) {
+		t.Fatal("the saved run has no null to read")
+	}
+	v.openReviewed()
+	if v.run().Review.Suggestions == nil {
+		t.Error("suggestions are null after a restart")
+	}
+}
+
 func TestReviewFailureAndRestart(t *testing.T) {
 	v := newReviewed(t, menuFlow, func(ctx context.Context, n int) (string, error) {
 		switch n {

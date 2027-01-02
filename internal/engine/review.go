@@ -363,7 +363,7 @@ func (e *Engine) startReview(r *Run) error {
 		rev.CostUSD, rev.Suggestions = r.Review.CostUSD, r.Review.Suggestions
 	}
 	r.Review = rev
-	var decided []Suggestion
+	decided := []Suggestion{} // not nil, which would be saved as null
 	for _, s := range rev.Suggestions {
 		if s.State != "" {
 			decided = append(decided, s)
